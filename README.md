@@ -80,3 +80,7 @@ make test     # unit tests
 make nested   # try it in a nested GNOME Shell window, without logging out
 make pack     # build an installable zip
 ```
+
+## License
+
+[GPL-2.0-or-later](LICENSE)
