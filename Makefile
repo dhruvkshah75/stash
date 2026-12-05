@@ -25,9 +25,17 @@ pack: schemas
 test:
 	gjs -m tests/history.test.js
 
-# A throwaway nested GNOME Shell for testing without logging out.
+# A nested GNOME Shell for testing without logging out. It uses its own dconf
+# in .nested/ (your real settings are untouched) and makes D-Bus-activated
+# apps such as the prefs window open inside the nested shell, not your desktop.
 nested: install
-	MUTTER_DEBUG_DUMMY_MODE_SPECS=1400x900 dbus-run-session -- gnome-shell --nested --wayland
+	mkdir -p $(CURDIR)/.nested
+	XDG_CONFIG_HOME=$(CURDIR)/.nested MUTTER_DEBUG_DUMMY_MODE_SPECS=1400x900 \
+	dbus-run-session -- sh -c '\
+	  dbus-update-activation-environment WAYLAND_DISPLAY=stash-nested GDK_BACKEND=wayland; \
+	  gsettings set org.gnome.shell welcome-dialog-last-shown-version 999; \
+	  gsettings set org.gnome.shell enabled-extensions "[\"$(UUID)\"]"; \
+	  exec gnome-shell --nested --wayland --wayland-display=stash-nested'
 
 logs:
 	journalctl --user -f -o cat /usr/bin/gnome-shell

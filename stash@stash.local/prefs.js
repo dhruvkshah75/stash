@@ -38,6 +38,7 @@ export default class StashPreferences extends ExtensionPreferences {
 
         const shortcut = new Adw.EntryRow({
             title: 'Open popup (e.g. <Super><Shift>v)',
+            use_markup: false, // the example would be parsed as Pango markup
             text: settings.get_strv('toggle-shortcut')[0] ?? '',
             show_apply_button: true,
         });
