@@ -1,6 +1,6 @@
 // Run: gjs -m tests/formats.test.js
 import System from 'system';
-import {filesPayload, pngSize} from '../stash@stash.local/lib/formats.js';
+import {filesPayload, pngSize} from '../stash@dhruvkshah75.github.io/lib/formats.js';
 
 let failures = 0;
 function check(name, cond) {

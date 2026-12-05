@@ -26,7 +26,6 @@ import {StashService} from './lib/service.js';
 import {StashPopup} from './lib/popup.js';
 import {pngSize} from './lib/formats.js';
 import {guard} from './lib/safe.js';
-import {DebugKeyboard} from './lib/debugKeyboard.js';
 
 const IMAGE_EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp'};
 
@@ -70,14 +69,16 @@ export default class StashExtension extends Extension {
             onForeignOwner: () => this._writer?.release(),
         });
 
-        const debug = GLib.getenv('STASH_DEBUG') === '1';
-        this._debugKeyboard = null;
-        this._service = new StashService(this, debug);
+        this._service = new StashService(this);
+        this._debug = null;
+        if (GLib.getenv('STASH_DEBUG') === '1')
+            this._loadDebug();
 
         this._button = new StashButton(
             GLib.build_filenamev([this.path, 'icons', 'stash-symbolic.svg']),
             guard('icon click', () => this.toggle()));
         Main.panel.addToStatusArea(this.uuid, this._button);
+        this._button.container.visible = !Main.sessionMode.isLocked;
 
         this._popup = null; // built on first use
 
@@ -93,10 +94,13 @@ export default class StashExtension extends Extension {
         }), this);
 
         // History survives the lock screen (hence the unlock-dialog session
-        // mode), but the picker must never stay open across it.
+        // mode), but nothing of it is reachable there: the picker closes, the
+        // top-bar icon hides, and the shortcut is not bound in lock modes.
         Main.sessionMode.connectObject('updated', guard('session mode', () => {
-            if (Main.sessionMode.isLocked)
+            const locked = Main.sessionMode.isLocked;
+            if (locked)
                 this._popup?.close(true);
+            this._button.container.visible = !locked;
         }), this);
         Main.layoutManager.connectObject('monitors-changed',
             guard('monitors changed', () => this._popup?.close(true)), this);
@@ -104,6 +108,11 @@ export default class StashExtension extends Extension {
         this._watcher.enable();
     }
 
+    // The unlock-dialog session mode keeps the extension enabled while the
+    // screen is locked. History is held in memory only, so disabling on lock
+    // would erase it every time the screen locks. While locked the extension
+    // shows nothing: the icon is hidden, the picker is closed and cannot be
+    // opened, and the shortcut is not bound.
     disable() {
         Main.sessionMode.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
@@ -116,8 +125,8 @@ export default class StashExtension extends Extension {
         this._popup = null;
         this._service.destroy();
         this._service = null;
-        this._debugKeyboard?.destroy();
-        this._debugKeyboard = null;
+        this._debug?.destroy();
+        this._debug = null;
         this._button.destroy();
         this._button = null;
         this._writer.destroy();
@@ -264,30 +273,15 @@ export default class StashExtension extends Extension {
         return !!this._dir && parent?.get_path() === this._dir;
     }
 
-    // ---- test-only D-Bus backend (STASH_DEBUG=1) ----------------------
+    // ---- development only -------------------------------------------
 
-    debugList() {
-        return this._history.toJSON();
-    }
-
-    debugState() {
-        const popup = this._popup;
-        return {
-            open: popup?.isOpen ?? false,
-            selected: popup?._selected?._stashItem?.id ?? null,
-            visible: popup?._visibleRows().map(r => r._stashItem.id) ?? [],
-            actionMode: Main.actionMode,
-        };
-    }
-
-    debugKeys(keys) {
-        this._debugKeyboard ??= new DebugKeyboard();
-        this._debugKeyboard.keys(keys);
-    }
-
-    debugType(text) {
-        this._debugKeyboard ??= new DebugKeyboard();
-        this._debugKeyboard.type(text);
+    /** Test hooks for the nested shell; lib/debug.js is not in the package. */
+    _loadDebug() {
+        const service = this._service;
+        import('./lib/debug.js').then(guard('debug', ({DebugService}) => {
+            if (this._service === service) // still enabled
+                this._debug = new DebugService(this);
+        })).catch(e => console.error(`Stash: debug hooks: ${e.message}`));
     }
 }
 

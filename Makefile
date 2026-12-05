@@ -1,4 +1,4 @@
-UUID     := stash@stash.local
+UUID     := stash@dhruvkshah75.github.io
 SRC      := $(CURDIR)/$(UUID)
 DEST     := $(HOME)/.local/share/gnome-shell/extensions/$(UUID)
 
@@ -19,8 +19,15 @@ uninstall:
 	-gnome-extensions disable $(UUID)
 	rm -f $(DEST)
 
-pack: schemas
-	gnome-extensions pack $(SRC) --force --extra-source=lib --extra-source=icons --out-dir=$(CURDIR)
+# The release zip for extensions.gnome.org. Built from a staged copy so the
+# development-only test hooks (lib/debug*.js) are never shipped.
+BUILD := $(CURDIR)/build
+pack:
+	rm -rf $(BUILD) && mkdir -p $(BUILD)
+	cp -r $(SRC) $(BUILD)/$(UUID)
+	rm -f $(BUILD)/$(UUID)/lib/debug.js $(BUILD)/$(UUID)/lib/debugKeyboard.js $(BUILD)/$(UUID)/schemas/gschemas.compiled
+	gnome-extensions pack $(BUILD)/$(UUID) --force --extra-source=lib --extra-source=icons --out-dir=$(CURDIR)
+	rm -rf $(BUILD)
 
 test:
 	gjs -m tests/history.test.js
