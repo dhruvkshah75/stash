@@ -9,6 +9,20 @@
   Press <kbd>Super</kbd> <kbd>C</kbd>, pick an entry, paste it anywhere.
 </p>
 
+<p align="center">
+  <a href="https://github.com/dhruvkshah75/stash/wiki"><b>Documentation</b></a> ·
+  <a href="https://github.com/dhruvkshah75/stash/wiki/Installation">Install</a> ·
+  <a href="https://github.com/dhruvkshah75/stash/wiki/Usage">Usage</a> ·
+  <a href="https://github.com/dhruvkshah75/stash/wiki/Troubleshooting">Troubleshooting</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/picker-light.png">
+    <img src="assets/picker-dark.png" width="600" alt="The Stash picker showing recent text, links, images and files">
+  </picture>
+</p>
+
 ---
 
 ## Features
@@ -80,6 +94,10 @@ make test     # unit tests
 make nested   # try it in a nested GNOME Shell window, without logging out
 make pack     # build an installable zip
 ```
+
+## Documentation
+
+The [wiki](https://github.com/dhruvkshah75/stash/wiki) covers everything else: every key and setting, how copied files paste into different apps, privacy details, troubleshooting, and how Stash works inside.
 
 ## License
 
