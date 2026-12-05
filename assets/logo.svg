@@ -1,20 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" fill="none">
-  <defs>
-    <linearGradient id="g" x1="40" y1="40" x2="280" y2="290" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#38bdf8"/>
-      <stop offset="0.55" stop-color="#818cf8"/>
-      <stop offset="1" stop-color="#c084fc"/>
-    </linearGradient>
-    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="14"/>
-    </filter>
-    <g id="mark" stroke="url(#g)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M104 46H216" opacity="0.55"/>
-      <path d="M78 104H242" opacity="0.8"/>
-      <path d="M112 162H208"/>
-      <path d="M50 150V218a56 56 0 0 0 56 56H214a56 56 0 0 0 56-56V150"/>
-    </g>
-  </defs>
-  <use href="#mark" filter="url(#glow)" opacity="0.55"/>
-  <use href="#mark"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <style>
+    .ink { stroke: #24292f }
+    .accent { stroke: #3584e4 }
+    @media (prefers-color-scheme: dark) {
+      .ink { stroke: #e6edf3 }
+      .accent { stroke: #62a0ea }
+    }
+  </style>
+  <g stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path class="ink" d="M36 14H92" opacity="0.3"/>
+    <path class="ink" d="M26 38H102" opacity="0.6"/>
+    <path class="accent" d="M40 62H88"/>
+    <path class="ink" d="M14 62V94a24 24 0 0 0 24 24H90a24 24 0 0 0 24-24V62"/>
+  </g>
 </svg>
