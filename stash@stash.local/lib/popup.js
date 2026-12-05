@@ -102,6 +102,7 @@ class StashPopup extends St.Widget {
         });
         // Whatever happens, never leave the shell with a dangling input grab.
         this.connect('destroy', () => {
+            this._io?.cancel();
             this._disarmClear();
             this._releaseGrab();
         });
@@ -177,11 +178,12 @@ class StashPopup extends St.Widget {
 
         const d = describe(item);
         const lead = new St.Bin({style_class: 'stash-lead', y_align: Clutter.ActorAlign.CENTER});
+        let leadIcon = null;
         if (d.thumb) {
             // Loaded asynchronously and pre-scaled by St's texture cache.
             lead.set_child(new St.Icon({gicon: new Gio.FileIcon({file: d.thumb}), style_class: 'stash-thumb'}));
         } else {
-            lead.set_child(new St.Icon({
+            lead.set_child(leadIcon = new St.Icon({
                 ...(d.gicon ? {gicon: d.gicon} : {icon_name: d.iconName}),
                 style_class: 'stash-icon',
                 opacity: 190,
@@ -191,9 +193,12 @@ class StashPopup extends St.Widget {
 
         const labels = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         labels.add_child(new St.Label({text: d.title, style_class: 'stash-row-title'}));
-        if (d.subtitle)
-            labels.add_child(new St.Label({text: d.subtitle, style_class: 'stash-row-subtitle', opacity: 150}));
+        const subtitle = new St.Label({text: d.subtitle ?? '', style_class: 'stash-row-subtitle',
+            opacity: 150, visible: !!d.subtitle});
+        labels.add_child(subtitle);
         box.add_child(labels);
+        if (d.probe)
+            this._probe(d.probe, row, leadIcon, subtitle);
 
         if (isCurrent) {
             box.add_child(new St.Icon({
@@ -202,8 +207,6 @@ class StashPopup extends St.Widget {
                 y_align: Clutter.ActorAlign.CENTER,
             }));
         }
-        if (d.dim)
-            row.opacity = 140;
 
         row._stashItem = item;
         row._stashSearch = d.search;
@@ -216,7 +219,31 @@ class StashPopup extends St.Widget {
         return row;
     }
 
+    /** Async, low-priority: mark missing files, give folders a folder icon. */
+    _probe(file, row, leadIcon, subtitle) {
+        file.query_info_async('standard::type', Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW,
+            this._io, guard('probe', (f, res) => {
+                let info;
+                try {
+                    info = f.query_info_finish(res);
+                } catch (e) {
+                    if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        return;
+                    if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)) {
+                        subtitle.text = 'Missing';
+                        subtitle.show();
+                        row.opacity = 140;
+                    }
+                    return;
+                }
+                if (leadIcon && info.get_file_type() === Gio.FileType.DIRECTORY)
+                    leadIcon.icon_name = 'folder-symbolic';
+            }));
+    }
+
     _rebuild() {
+        this._io?.cancel();
+        this._io = new Gio.Cancellable();
         this._list.destroy_all_children();
         this._selected = null;
         let data;
@@ -313,6 +340,8 @@ class StashPopup extends St.Widget {
         if (this._state !== State.CLOSING)
             return;
         this._state = State.CLOSED;
+        this._io?.cancel();
+        this._io = null;
         this.hide();
         // Drop rows (and their thumbnails) until next time.
         this._list.destroy_all_children();
@@ -542,22 +571,20 @@ function describe(item) {
         const first = files[0];
         const name = first.get_basename() ?? first.get_uri();
         const [type] = Gio.content_type_guess(name, null);
-        const exists = first.query_exists(null);
+        // No file I/O here: this runs on the shell's main thread, and a stat on
+        // a slow or hung mount must never stall it. Existence and folder-ness
+        // are probed asynchronously after the row is shown (see _probe).
         let subtitle;
-        if (!exists) {
-            subtitle = 'Missing';
-        } else if (files.length > 1) {
+        if (files.length > 1) {
             subtitle = `and ${files.length - 1} more`;
         } else {
             const dir = first.get_parent()?.get_path() ?? '';
             subtitle = dir.startsWith(HOME) ? `~${dir.slice(HOME.length)}` : dir;
         }
-        const isImage = exists && files.length === 1 && Gio.content_type_is_a(type, 'image/*');
+        const isImage = files.length === 1 && Gio.content_type_is_a(type, 'image/*');
         let iconName = null;
         if (files.length > 1)
             iconName = 'emblem-documents-symbolic';
-        else if (exists && first.query_file_type(Gio.FileQueryInfoFlags.NONE, null) === Gio.FileType.DIRECTORY)
-            iconName = 'folder-symbolic';
         else if (Gio.content_type_is_a(type, 'application/pdf') || type.includes('opendocument') || type.includes('officedocument'))
             iconName = 'x-office-document-symbolic';
         return {
@@ -566,7 +593,7 @@ function describe(item) {
             gicon: isImage || iconName ? null : Gio.content_type_get_symbolic_icon(type),
             title: name,
             subtitle,
-            dim: !exists,
+            probe: first,
             search: files.map(f => f.get_basename() ?? '').join(' ').toLowerCase(),
         };
     }
