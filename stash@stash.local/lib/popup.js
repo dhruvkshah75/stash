@@ -513,8 +513,9 @@ function describe(item) {
     switch (item.kind) {
     case 'text': {
         const lines = item.meta?.lines ?? 1;
+        const isLink = lines === 1 && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(item.preview ?? '');
         return {
-            iconName: 'text-x-generic-symbolic',
+            iconName: isLink ? 'insert-link-symbolic' : 'insert-text-symbolic',
             title: item.preview || ' ',
             subtitle: lines > 1 ? `${lines} lines` : '',
             search: (item.preview ?? '').toLowerCase(),
@@ -545,9 +546,17 @@ function describe(item) {
             subtitle = dir.startsWith(HOME) ? `~${dir.slice(HOME.length)}` : dir;
         }
         const isImage = exists && files.length === 1 && Gio.content_type_is_a(type, 'image/*');
+        let iconName = null;
+        if (files.length > 1)
+            iconName = 'emblem-documents-symbolic';
+        else if (exists && first.query_file_type(Gio.FileQueryInfoFlags.NONE, null) === Gio.FileType.DIRECTORY)
+            iconName = 'folder-symbolic';
+        else if (Gio.content_type_is_a(type, 'application/pdf') || type.includes('opendocument') || type.includes('officedocument'))
+            iconName = 'x-office-document-symbolic';
         return {
             thumb: isImage ? first : null,
-            gicon: isImage ? null : Gio.content_type_get_symbolic_icon(type),
+            iconName,
+            gicon: isImage || iconName ? null : Gio.content_type_get_symbolic_icon(type),
             title: name,
             subtitle,
             dim: !exists,

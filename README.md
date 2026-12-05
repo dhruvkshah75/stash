@@ -1,12 +1,18 @@
 # Stash
 
-A minimal clipboard history for GNOME Shell 46 on Wayland (Ubuntu 24.04).
+A minimal, keyboard-first clipboard history for GNOME Shell 46 on Wayland (Ubuntu 24.04).
+
+<kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> opens a small picker in the middle of the screen. Use <kbd>↑</kbd>/<kbd>↓</kbd> to pick an entry and <kbd>Enter</kbd> to put it on the clipboard. The picker closes, and <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes it anywhere.
 
 - **Recent only.** Keeps the last 15 copies (configurable 5–50): text, images, and copied files such as PDFs.
-- **RAM only.** Text lives in memory. Image bytes live in `$XDG_RUNTIME_DIR/stash`, a tmpfs that is wiped at logout. Files are kept as references, so the files themselves are never copied. An entry that falls out of the window is deleted on the spot. Nothing grows on disk.
-- **Plain Ctrl+V.** Pick an entry in the popup and it becomes the clipboard. Your next Ctrl+V in any app pastes it.
-- **Drag & drop.** Drag entries out of the popup into apps. Pin the popup, then drop files, images or text onto it.
-- **Idle cost is ~zero.** No polling, and no timers in the shell. The only wakeup is GNOME's "clipboard owner changed" event, once per copy. The popup process starts on demand and exits about 5 minutes after you close it.
+- **RAM only.**
+  - Text stays in memory.
+  - Image bytes are kept in `$XDG_RUNTIME_DIR/stash`, a tmpfs that is wiped at logout. Each image is capped at 32 MB.
+  - Files are stored as references; the files themselves are never copied.
+  - An entry that falls out of the window is deleted immediately.
+- **Instant.** GNOME Shell draws the picker itself. There is no helper process and no app window.
+- **Idle cost ~zero.** No polling and no timers. The only wakeup is GNOME's "clipboard changed" event, once per copy.
+- **Native look.** Uses your shell theme's own menu styles, so it follows light/dark mode and Yaru accents.
 
 ## Install
 
@@ -14,59 +20,72 @@ A minimal clipboard history for GNOME Shell 46 on Wayland (Ubuntu 24.04).
 make install
 ```
 
-Then log out and back in (Wayland can't reload the shell), and enable the extension:
+Log out and back in (Wayland can't reload the shell), then:
 
 ```bash
 gnome-extensions enable stash@stash.local
 ```
 
-## Use
+## Keys
 
 | | |
 |---|---|
-| Open / close | Click the clipboard icon in the top bar, or <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> |
-| Paste an entry | Click it (or arrow keys + <kbd>Enter</kbd>). The popup closes; press <kbd>Ctrl</kbd>+<kbd>V</kbd> |
-| Search | Just start typing |
-| Remove one | Hover → ×, or focus it and press <kbd>Delete</kbd> |
-| Clear all | Trash icon, click twice |
-| Drag out | Drag a row into any app (text, image, or the referenced files) |
-| Drop in | Pin the popup (📌) so it stays open, then drag files/images/text onto it |
-| Close | <kbd>Esc</kbd>, click elsewhere, or the icon again |
+| <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> or the top-bar icon | open / close |
+| <kbd>↑</kbd> <kbd>↓</kbd> (also <kbd>Ctrl</kbd>+<kbd>P</kbd>/<kbd>N</kbd>, <kbd>Tab</kbd>) | move |
+| <kbd>PgUp</kbd> <kbd>PgDn</kbd> | jump |
+| <kbd>Enter</kbd> or click | put the entry on the clipboard and close, then <kbd>Ctrl</kbd>+<kbd>V</kbd> |
+| type | filter |
+| <kbd>Delete</kbd> | remove the selected entry |
+| <kbd>Esc</kbd> | clear the search, then close |
+| click outside | close |
 
-Settings are in `gnome-extensions prefs stash@stash.local`: history size, maximum text size, popup idle time, and the shortcut.
+The shortcut, history size and maximum text size are set in `gnome-extensions prefs stash@stash.local`.
 
-Scripts can toggle the popup:
+Scripts can open the picker:
 
 ```bash
 gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell/Extensions/Stash -m org.gnome.Shell.Extensions.Stash.Toggle
 ```
 
-## How it works
+## Pasting copied files
+
+A GNOME Shell extension can offer only one clipboard format per entry. Stash picks the format for the app that has focus, and switches it if you move to another app before pasting:
+
+| Focused app | Ctrl+V gives |
+|---|---|
+| Files (Nautilus) and other file managers | a real copy of the file |
+| Browsers, chat and mail apps | the file itself (upload / attachment) |
+| Anything else (terminals, editors, text fields) | the file's path |
+
+## Robustness
+
+- Every entry point from the shell into Stash runs inside a guard, so an error is logged and can't break the shell.
+- The keyboard grab is always released: on close, on errors, when the screen locks, when monitors change, and when the extension is disabled while the picker is open.
+- The picker never opens on top of another system dialog or on the lock screen.
+- History is kept while the screen is locked.
+- Password-manager copies (`x-kde-passwordManagerHint`) and middle-click selections are never recorded.
+
+## Layout
 
 ```
-gnome-shell ── extension.js ─────────────────────────────┐
-   │  lib/capture.js        Meta.Selection owner-changed │  history (RAM)
-   │  lib/clipboardWriter   shell owns text/image pastes │  + tmpfs PNGs
-   │  lib/service.js        D-Bus: List/Select/Add…/Toggle
-   │  lib/popupManager.js   spawns + places the popup window
-   └── popup/ (GTK4 + libadwaita, separate process, on demand)
-          list, search, drag source, drop target,
-          owns the clipboard for *file* entries
+extension.js            enable/disable, capture → history, select → clipboard
+lib/capture.js          clipboard watcher (owner-changed only)
+lib/clipboardWriter.js  shell-owned clipboard; focus-aware format for files
+lib/popup.js            the centred picker
+lib/history.js          bounded, de-duplicated history (pure)
+lib/formats.js          file-paste format choice, PNG size (pure)
+lib/safe.js             guard() for every callback
+lib/service.js          D-Bus Toggle (+ test-only debug interface)
+lib/debugKeyboard.js    virtual keyboard for end-to-end tests
 ```
-
-**Why the popup is a separate GTK window:** GNOME Shell's own menus can't take part in Wayland drag & drop with apps. So the extension starts a small libadwaita app, places it under the icon, keeps it above other windows, and hides it from Alt-Tab and the dash. It looks like a popover.
-
-**Why file entries are pasted by the popup:** pasting files needs several formats at once (`x-special/gnome-copied-files` for Nautilus, `text/uri-list` for browsers, plain paths for editors). GJS can't implement a multi-format clipboard source inside the shell. So for file entries the popup process owns the clipboard, idle, until something else is copied. Text and images are owned by the shell itself.
-
-**Skipped on purpose:** the primary selection (middle-click paste), and anything a password manager marks with `x-kde-passwordManagerHint`.
 
 ## Development
 
 ```bash
-make test      # unit tests for the history logic (plain gjs)
-make nested    # a nested GNOME Shell window to try the extension in
+make test      # unit tests (plain gjs)
+make nested    # a nested GNOME Shell window to try it without logging out
 make logs      # follow gnome-shell's journal
 make pack      # build an installable zip
 ```
 
-Inside a nested shell nothing receives real keyboard or mouse input. As a result, after the popup takes the clipboard for a file entry, other test clients can't take it back. Mutter rejects their selection serial. A real session doesn't have this problem.
+Start a nested shell with `STASH_DEBUG=1` to export a test-only D-Bus interface (`org.gnome.Shell.Extensions.Stash.Debug`). It provides `List`, `State`, `Keys(['<Super><Shift>v', 'Down', 'Return', '<Control>v'])` and `Type`, which drive a virtual keyboard through the real input path. `tests/pad.js` is a throwaway text box that mirrors its contents to a file, for checking what was pasted. A normal session never exports the debug interface.
