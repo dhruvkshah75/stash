@@ -25,7 +25,7 @@ import {ClipboardWriter} from './lib/clipboardWriter.js';
 import {StashService} from './lib/service.js';
 import {StashPopup} from './lib/popup.js';
 import {pngSize} from './lib/formats.js';
-import {guard} from './lib/safe.js';
+import {guard, logError} from './lib/safe.js';
 
 const IMAGE_EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp'};
 
@@ -81,6 +81,7 @@ export default class StashExtension extends Extension {
         this._button.container.visible = !Main.sessionMode.isLocked;
 
         this._popup = null; // built on first use
+        this._selectSeq = 0;
 
         Main.wm.addKeybinding('toggle-shortcut', this._settings,
             Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
@@ -108,12 +109,13 @@ export default class StashExtension extends Extension {
         this._watcher.enable();
     }
 
-    // The unlock-dialog session mode keeps the extension enabled while the
-    // screen is locked. History is held in memory only, so disabling on lock
-    // would erase it every time the screen locks. While locked the extension
-    // shows nothing: the icon is hidden, the picker is closed and cannot be
-    // opened, and the shortcut is not bound.
     disable() {
+        // Why the unlock-dialog session mode: it keeps the extension enabled
+        // while the screen is locked. History is held in memory only, so
+        // disabling on lock would erase it every time the screen locks.
+        // While locked the extension shows nothing: the top-bar icon is
+        // hidden, the picker is closed and cannot be opened, and the shortcut
+        // is not bound in lock-screen action modes.
         Main.sessionMode.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
         this._settings.disconnectObject(this);
@@ -162,15 +164,20 @@ export default class StashExtension extends Extension {
         const item = this._history.get(id);
         if (!item)
             return;
+        ++this._selectSeq; // an earlier pending image read must not win
         switch (item.kind) {
         case 'text':
             this._writer.setText(item.text);
             break;
         case 'image': {
-            // tmpfs read: a memory copy, done synchronously so an immediate
-            // Ctrl+V after Enter already sees the image.
-            const [, contents] = Gio.File.new_for_path(item.path).load_contents(null);
-            this._writer.setImage(item.mime, new GLib.Bytes(contents));
+            // An async read from tmpfs (RAM): it finishes within the picker's
+            // close animation, so a Ctrl+V right after Enter gets the image.
+            const seq = ++this._selectSeq;
+            Gio.File.new_for_path(item.path).load_bytes_async(null, guard('select image', (file, res) => {
+                const [bytes] = file.load_bytes_finish(res);
+                if (this._writer && seq === this._selectSeq) // still enabled, nothing picked since
+                    this._writer.setImage(item.mime, bytes);
+            }));
             break;
         }
         case 'files':
@@ -210,7 +217,10 @@ export default class StashExtension extends Extension {
             this._history.add({kind: 'files', uris: capture.uris, hash: sha1(`f:${capture.uris.join('\n')}`)});
             break;
         case 'image':
-            this._addImage(capture.mime, capture.bytes);
+            if (capture.inMemory)
+                this._addImageUnlessEcho(capture.mime, capture.bytes);
+            else
+                this._addImage(capture.mime, capture.bytes);
             break;
         }
     }
@@ -226,15 +236,29 @@ export default class StashExtension extends Extension {
             return false;
         if (cur.kind === 'text')
             return cur.text.startsWith(capture.text);
-        if (cur.kind === 'image') {
-            const size = capture.bytes.get_size();
-            const [, contents] = Gio.File.new_for_path(cur.path).load_contents(null);
-            if (size > contents.length)
-                return false;
-            const head = GLib.compute_checksum_for_data(GLib.ChecksumType.SHA1, contents.subarray(0, size));
-            return head === GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA1, capture.bytes);
+        return false; // images: see _addImageUnlessEcho
+    }
+
+    /** The image form of _isRescueEcho, which needs an (async) read. */
+    _addImageUnlessEcho(mime, bytes) {
+        const cur = this._history.get(this._history.currentId);
+        if (cur?.kind !== 'image' || !cur.path) {
+            this._addImage(mime, bytes);
+            return;
         }
-        return false;
+        const size = bytes.get_size();
+        Gio.File.new_for_path(cur.path).load_bytes_async(null, guard('image echo check', (file, res) => {
+            if (!this._history)
+                return; // disabled meanwhile
+            let stored = null;
+            try {
+                [stored] = file.load_bytes_finish(res);
+            } catch {} // the current entry was dropped meanwhile: not an echo
+            const sha = b => GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA1, b);
+            if (stored && size <= stored.get_size() && sha(stored.new_from_bytes(0, size)) === sha(bytes))
+                return;
+            this._addImage(mime, bytes);
+        }));
     }
 
     _addImage(mime, bytes) {
@@ -251,7 +275,7 @@ export default class StashExtension extends Extension {
             Gio.FileCreateFlags.REPLACE_DESTINATION, null, guard('store image', (file, res) => {
                 file.replace_contents_finish(res);
                 if (this._dir !== dir || !this._history) { // disabled meanwhile
-                    file.delete(null);
+                    deleteAsync(file);
                     return;
                 }
                 this._history.add({kind: 'image', mime, path, owned: true, hash, meta: size ?? {}});
@@ -261,11 +285,7 @@ export default class StashExtension extends Extension {
     _release(item) {
         if (!item.owned || !item.path || !this._isInDir(item.path))
             return;
-        Gio.File.new_for_path(item.path).delete_async(GLib.PRIORITY_LOW, null, (f, res) => {
-            try {
-                f.delete_finish(res);
-            } catch {}
-        });
+        deleteAsync(Gio.File.new_for_path(item.path));
     }
 
     _isInDir(path) {
@@ -281,7 +301,7 @@ export default class StashExtension extends Extension {
         import('./lib/debug.js').then(guard('debug', ({DebugService}) => {
             if (this._service === service) // still enabled
                 this._debug = new DebugService(this);
-        })).catch(e => console.error(`Stash: debug hooks: ${e.message}`));
+        })).catch(e => logError('debug hooks', e));
     }
 }
 
@@ -319,6 +339,18 @@ function isFilesEcho(text, uris) {
         l === uris[i] || l === Gio.File.new_for_uri(uris[i]).get_path());
 }
 
+function deleteAsync(file) {
+    file.delete_async(GLib.PRIORITY_LOW, null, (f, res) => {
+        try {
+            f.delete_finish(res);
+        } catch {} // already gone
+    });
+}
+
+/**
+ * Empties and removes the image folder. Runs only in enable() and disable(),
+ * on tmpfs (RAM), for at most a few dozen files.
+ */
 function wipeDir(path) {
     const dir = Gio.File.new_for_path(path);
     try {

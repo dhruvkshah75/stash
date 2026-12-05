@@ -10,7 +10,7 @@ import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 
 import {parseUriData} from './history.js';
-import {guard} from './safe.js';
+import {guard, logError} from './safe.js';
 
 const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
 
@@ -75,7 +75,7 @@ export class ClipboardWatcher {
                 this._idleId = 0;
                 const source = this._pendingSource;
                 this._pendingSource = null;
-                this._read(source).catch(e => console.error(`Stash: clipboard read: ${e.message}`));
+                this._read(source).catch(e => logError('clipboard read', e));
                 return GLib.SOURCE_REMOVE;
             }, GLib.SOURCE_REMOVE));
         }
@@ -106,7 +106,7 @@ export class ClipboardWatcher {
                 this._onCapture(capture);
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                console.warn(`Stash: clipboard read failed: ${e.message}`);
+                logError('clipboard read failed', e);
         }
     }
 

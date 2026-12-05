@@ -14,8 +14,18 @@ export function guard(where, fn, fallback = undefined) {
         try {
             return fn(...args);
         } catch (e) {
-            console.error(`Stash: ${where}: ${e?.message ?? e}\n${e?.stack ?? ''}`);
+            logError(where, e);
             return fallback;
         }
     };
+}
+
+/**
+ * The one place Stash logs. Only unexpected errors reach it; normal use logs
+ * nothing.
+ * @param {string} where short label for the log
+ * @param {*} e the error
+ */
+export function logError(where, e) {
+    console.error(`Stash: ${where}: ${e?.message ?? e}\n${e?.stack ?? ''}`);
 }

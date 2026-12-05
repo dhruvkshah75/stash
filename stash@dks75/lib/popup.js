@@ -16,7 +16,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 
-import {guard} from './safe.js';
+import {guard, logError} from './safe.js';
 
 const OPEN_TIME = 110;
 const THUMB_W = 104; // image previews, logical px; keep in step with .stash-lead-thumb
@@ -271,7 +271,7 @@ class StashPopup extends St.Widget {
         try {
             data = this._getItems();
         } catch (e) {
-            console.error(`Stash: listing history failed: ${e.message}`);
+            logError('listing history failed', e);
             data = {current: null, items: []};
         }
         this._rows = [];
@@ -281,7 +281,7 @@ class StashPopup extends St.Widget {
                 this._rows.push(row);
                 this._list.add_child(row);
             } catch (e) {
-                console.error(`Stash: could not render an entry: ${e.message}`);
+                logError('could not render an entry', e);
             }
         }
         this._applyFilter();
@@ -307,7 +307,7 @@ class StashPopup extends St.Widget {
             this._entry.text = '';
             this._rebuild();
         } catch (e) {
-            console.error(`Stash: preparing popup failed: ${e.message}`);
+            logError('preparing popup failed', e);
         }
 
         this.show();
@@ -328,7 +328,7 @@ class StashPopup extends St.Widget {
             this.ease({opacity: 255, duration: OPEN_TIME, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
             this._card.ease({scale_x: 1, scale_y: 1, duration: OPEN_TIME, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         } catch (e) {
-            console.error(`Stash: opening popup failed: ${e.message}`);
+            logError('opening popup failed', e);
             this.close(true);
             return false;
         }
@@ -378,7 +378,7 @@ class StashPopup extends St.Widget {
         try {
             Main.popModal(grab);
         } catch (e) {
-            console.error(`Stash: releasing grab failed: ${e.message}`);
+            logError('releasing grab failed', e);
         }
     }
 
@@ -452,7 +452,7 @@ class StashPopup extends St.Widget {
         try {
             this._onRemove(row._stashItem.id);
         } catch (e) {
-            console.error(`Stash: remove failed: ${e.message}`);
+            logError('remove failed', e);
         }
         this._rows = this._rows.filter(r => r !== row);
         this._selected = null;
