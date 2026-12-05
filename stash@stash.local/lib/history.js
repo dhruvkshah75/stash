@@ -142,7 +142,8 @@ export class History {
 
 /** Collapse whitespace and cut to a short single-paragraph preview. */
 export function makePreview(text) {
-    const flat = text.replace(/\s+/g, ' ').trim();
+    // Only the head matters, so huge copies stay cheap to list.
+    const flat = text.slice(0, PREVIEW_CHARS * 4).replace(/\s+/g, ' ').trim();
     return flat.length > PREVIEW_CHARS ? `${flat.slice(0, PREVIEW_CHARS)}…` : flat;
 }
 

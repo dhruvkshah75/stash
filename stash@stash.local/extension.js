@@ -1,6 +1,6 @@
 // Stash: a minimal, keyboard-first clipboard history for GNOME Shell.
 //
-// Super+Shift+V (or the top-bar icon) opens a centred picker drawn by the
+// Super+C (or the top-bar icon) opens a centred picker drawn by the
 // shell itself. ↑/↓ + Enter puts an entry on the clipboard; Ctrl+V pastes it.
 //
 // Everything lives in RAM: text in the shell's memory, image bytes in
@@ -68,7 +68,6 @@ export default class StashExtension extends Extension {
             onCapture: guard('capture', c => this._onCapture(c)),
             isOwnSource: s => this._writer?.isOwnSource(s) ?? false,
             onForeignOwner: () => this._writer?.release(),
-            maxTextBytes: () => this._settings.get_int('max-text-kb') * 1024,
         });
 
         const debug = GLib.getenv('STASH_DEBUG') === '1';
@@ -84,7 +83,9 @@ export default class StashExtension extends Extension {
 
         Main.wm.addKeybinding('toggle-shortcut', this._settings,
             Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
-            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
+            // SYSTEM_MODAL too, so the same shortcut closes the open picker;
+            // toggle() refuses to open over anyone else's dialog.
+            Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW | Shell.ActionMode.SYSTEM_MODAL,
             guard('shortcut', () => this.toggle()));
 
         this._settings.connectObject('changed::history-size', guard('history-size', () => {
@@ -139,6 +140,7 @@ export default class StashExtension extends Extension {
         if (Main.actionMode !== Shell.ActionMode.NORMAL && Main.actionMode !== Shell.ActionMode.OVERVIEW)
             return;
         this._popup ??= new StashPopup({
+            isToggleKey: event => matchesAccel(event, this._settings.get_strv('toggle-shortcut')[0]),
             getItems: () => this._history.toJSON(),
             onSelect: guard('select', id => this._select(id)),
             onRemove: guard('remove', id => this._history.remove(id)),
@@ -174,11 +176,15 @@ export default class StashExtension extends Extension {
     _onCapture(capture) {
         if (!this._history)
             return;
-        if (!capture) {
+        const afterOversize = this._afterOversize;
+        this._afterOversize = capture?.kind === 'oversize';
+        if (!capture || capture.kind === 'oversize') {
             // Something we don't keep is on the clipboard now.
             this._history.currentId = null;
             return;
         }
+        if (capture.inMemory && (afterOversize || this._isRescueEcho(capture)))
+            return;
 
         switch (capture.kind) {
         case 'text': {
@@ -187,8 +193,8 @@ export default class StashExtension extends Extension {
             const cur = this._history.get(this._history.currentId);
             if (cur?.kind === 'files' && isFilesEcho(capture.text, cur.uris))
                 return;
-            const lines = capture.text.trim().split('\n').length;
-            this._history.add({kind: 'text', text: capture.text, hash: sha1(`t:${capture.text}`), meta: {lines}});
+            const meta = {lines: countLines(capture.text), chars: capture.text.length};
+            this._history.add({kind: 'text', text: capture.text, hash: sha1(`t:${capture.text}`), meta});
             break;
         }
         case 'files':
@@ -198,6 +204,28 @@ export default class StashExtension extends Extension {
             this._addImage(capture.mime, capture.bytes);
             break;
         }
+    }
+
+    /**
+     * When the app owning the clipboard quits, Mutter re-publishes its content
+     * from memory, cut to 4 MiB. That is not a new copy: it is the entry that
+     * is already current (or a shortened piece of it).
+     */
+    _isRescueEcho(capture) {
+        const cur = this._history.get(this._history.currentId);
+        if (!cur || cur.kind !== capture.kind)
+            return false;
+        if (cur.kind === 'text')
+            return cur.text.startsWith(capture.text);
+        if (cur.kind === 'image') {
+            const size = capture.bytes.get_size();
+            const [, contents] = Gio.File.new_for_path(cur.path).load_contents(null);
+            if (size > contents.length)
+                return false;
+            const head = GLib.compute_checksum_for_data(GLib.ChecksumType.SHA1, contents.subarray(0, size));
+            return head === GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA1, capture.bytes);
+        }
+        return false;
     }
 
     _addImage(mime, bytes) {
@@ -263,8 +291,32 @@ export default class StashExtension extends Extension {
     }
 }
 
+/** Does a key event match an accelerator like '<Super>c'? */
+function matchesAccel(event, accel) {
+    if (!accel)
+        return false;
+    const M = Clutter.ModifierType;
+    const MASKS = {super: M.SUPER_MASK | M.MOD4_MASK, shift: M.SHIFT_MASK, control: M.CONTROL_MASK,
+        primary: M.CONTROL_MASK, ctrl: M.CONTROL_MASK, alt: M.MOD1_MASK};
+    const mods = [...accel.matchAll(/<(\w+)>/g)].map(m => MASKS[m[1].toLowerCase()] ?? 0);
+    const name = accel.replace(/<\w+>/g, '');
+    const keyval = Clutter[`KEY_${name.toLowerCase()}`] ?? Clutter[`KEY_${name}`];
+    const state = event.get_state();
+    return keyval !== undefined &&
+        Clutter.keysym_to_unicode(event.get_key_symbol()) === Clutter.keysym_to_unicode(keyval) &&
+        mods.every(mask => (state & mask) !== 0);
+}
+
 function sha1(str) {
     return GLib.compute_checksum_for_string(GLib.ChecksumType.SHA1, str, -1);
+}
+
+function countLines(text) {
+    let n = 1;
+    const end = text.trimEnd().length;
+    for (let i = text.indexOf('\n'); i !== -1 && i < end; i = text.indexOf('\n', i + 1))
+        n++;
+    return n;
 }
 
 function isFilesEcho(text, uris) {

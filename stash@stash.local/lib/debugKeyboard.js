@@ -23,7 +23,7 @@ export class DebugKeyboard {
         this._timerId = 0;
     }
 
-    /** @param {string[]} accels e.g. ['<Super><Shift>v', 'Down', 'Return'] */
+    /** @param {string[]} accels e.g. ['<Super>c', 'Down', 'Return'] */
     keys(accels) {
         for (const accel of accels) {
             const mods = [...accel.matchAll(/<(\w+)>/g)].map(m => MODS[m[1].toLowerCase()]);

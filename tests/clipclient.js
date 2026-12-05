@@ -1,5 +1,6 @@
 // Test helper: a tiny GTK4 client that owns or reads the clipboard.
 //   gjs -m tests/clipclient.js set-text "hello"
+//   gjs -m tests/clipclient.js set-text-file /path/to/big.txt
 //   gjs -m tests/clipclient.js set-image /path/to.png
 //   gjs -m tests/clipclient.js set-files file:///a.pdf [file:///b.png ...]
 //   gjs -m tests/clipclient.js read            → prints formats + text
@@ -22,6 +23,11 @@ function act(win) {
     case 'set-text':
         cb.set_content(Gdk.ContentProvider.new_for_bytes('text/plain;charset=utf-8', enc(args[0])));
         break;
+    case 'set-text-file': {
+        const [, data] = Gio.File.new_for_path(args[0]).load_contents(null);
+        cb.set_content(Gdk.ContentProvider.new_for_bytes('text/plain;charset=utf-8', new GLib.Bytes(data)));
+        break;
+    }
     case 'set-image': {
         const [, data] = Gio.File.new_for_path(args[0]).load_contents(null);
         cb.set_content(Gdk.ContentProvider.new_for_bytes('image/png', new GLib.Bytes(data)));

@@ -18,8 +18,10 @@ const FILE_MIMES = ['x-special/gnome-copied-files', 'text/uri-list'];
 const TEXT_MIMES = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'STRING'];
 // Password managers mark secrets this way (KeePassXC, Bitwarden, ...).
 const SECRET_MIMES = ['x-kde-passwordManagerHint'];
-// Images live in RAM (tmpfs): cap each one.
-export const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+// Safety ceilings, far above any normal copy. Anything larger is simply not
+// kept in history (it is never truncated, and the live clipboard is untouched).
+export const MAX_IMAGE_BYTES = 32 * 1024 * 1024; // tmpfs, i.e. RAM
+export const MAX_TEXT_BYTES = 32 * 1024 * 1024;  // shell memory
 
 /**
  * @typedef {{kind: 'text', text: string}
@@ -33,13 +35,11 @@ export class ClipboardWatcher {
      * @param {(capture: Capture|null) => void} params.onCapture null = clipboard holds something we don't store
      * @param {(source: Meta.SelectionSource) => boolean} params.isOwnSource
      * @param {() => void} params.onForeignOwner another app took the clipboard
-     * @param {() => number} params.maxTextBytes
      */
-    constructor({onCapture, isOwnSource, onForeignOwner, maxTextBytes}) {
+    constructor({onCapture, isOwnSource, onForeignOwner}) {
         this._onCapture = onCapture;
         this._isOwnSource = isOwnSource;
         this._onForeignOwner = onForeignOwner;
-        this._maxTextBytes = maxTextBytes;
         this._selection = global.display.get_selection();
         this._signalId = 0;
         this._idleId = 0;
@@ -94,8 +94,14 @@ export class ClipboardWatcher {
         if (mimes.some(m => SECRET_MIMES.includes(m)))
             return;
 
+        // Mutter (and shell UI like the screenshot tool) publish in-memory
+        // sources; when an app that owned the clipboard quits, Mutter puts up
+        // a possibly shortened copy of its content this way.
+        const inMemory = source instanceof Meta.SelectionSourceMemory;
         try {
             const capture = await this._extract(mimes, cancellable);
+            if (capture)
+                capture.inMemory = inMemory;
             if (!cancellable.is_cancelled() && this._signalId)
                 this._onCapture(capture);
         } catch (e) {
@@ -119,7 +125,10 @@ export class ClipboardWatcher {
         //    rendered bitmap to copied text, and the text is what people want.
         const textMime = TEXT_MIMES.find(m => mimes.includes(m));
         if (textMime) {
-            const bytes = await this._transfer(textMime, this._maxTextBytes(), cancellable);
+            // Read one byte past the ceiling to detect oversize copies.
+            const bytes = await this._transfer(textMime, MAX_TEXT_BYTES + 1, cancellable);
+            if (bytes.get_size() > MAX_TEXT_BYTES)
+                return {kind: 'oversize'};
             const text = decode(bytes);
             return text.trim() ? {kind: 'text', text} : null;
         }
@@ -129,7 +138,9 @@ export class ClipboardWatcher {
             ? 'image/png' : mimes.find(m => m.startsWith('image/') && !m.includes('svg'));
         if (imageMime) {
             const bytes = await this._transfer(imageMime, -1, cancellable);
-            if (bytes.get_size() > 0 && bytes.get_size() <= MAX_IMAGE_BYTES)
+            if (bytes.get_size() > MAX_IMAGE_BYTES)
+                return {kind: 'oversize'};
+            if (bytes.get_size() > 0)
                 return {kind: 'image', mime: imageMime, bytes};
         }
         return null;

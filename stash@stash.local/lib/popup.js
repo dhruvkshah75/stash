@@ -35,18 +35,20 @@ export const StashPopup = GObject.registerClass(
 class StashPopup extends St.Widget {
     /**
      * @param {object} params
+     * @param {(event: Clutter.Event) => boolean} params.isToggleKey the open shortcut
      * @param {() => {current: string|null, items: object[]}} params.getItems
      * @param {(id: string) => void} params.onSelect
      * @param {(id: string) => void} params.onRemove
      * @param {() => void} params.onClear
      */
-    _init({getItems, onSelect, onRemove, onClear}) {
+    _init({isToggleKey, getItems, onSelect, onRemove, onClear}) {
         super._init({
             style_class: 'stash-backdrop',
             reactive: true,
             visible: false,
             layout_manager: new Clutter.BinLayout(),
         });
+        this._isToggleKey = isToggleKey;
         this._getItems = getItems;
         this._onSelect = onSelect;
         this._onRemove = onRemove;
@@ -417,7 +419,6 @@ class StashPopup extends St.Widget {
         const sym = event.get_key_symbol();
         const state = event.get_state();
         const ctrl = (state & Clutter.ModifierType.CONTROL_MASK) !== 0;
-        const superKey = (state & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK)) !== 0;
 
         if (sym === Clutter.KEY_Escape) {
             if (this._entry.get_text())
@@ -426,8 +427,8 @@ class StashPopup extends St.Widget {
                 this.close();
             return STOP;
         }
-        // The open shortcut (Super+…+V) closes it again.
-        if (superKey && (sym === Clutter.KEY_v || sym === Clutter.KEY_V)) {
+        // Pressing the open shortcut again closes it.
+        if (this._isToggleKey?.(event)) {
             this.close();
             return STOP;
         }
@@ -514,10 +515,16 @@ function describe(item) {
     case 'text': {
         const lines = item.meta?.lines ?? 1;
         const isLink = lines === 1 && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(item.preview ?? '');
+        const chars = item.meta?.chars ?? item.length ?? 0;
+        let subtitle = '';
+        if (lines > 1)
+            subtitle = `${lines.toLocaleString()} lines`;
+        else if (chars > 120)
+            subtitle = `${chars.toLocaleString()} characters`;
         return {
             iconName: isLink ? 'insert-link-symbolic' : 'insert-text-symbolic',
             title: item.preview || ' ',
-            subtitle: lines > 1 ? `${lines} lines` : '',
+            subtitle,
             search: (item.preview ?? '').toLowerCase(),
         };
     }

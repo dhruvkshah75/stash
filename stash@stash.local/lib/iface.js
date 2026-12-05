@@ -18,7 +18,7 @@ export const DEBUG_IFACE = `
   <interface name="org.gnome.Shell.Extensions.Stash.Debug">
     <method name="List"><arg type="s" direction="out"/></method>
     <method name="State"><arg type="s" direction="out"/></method>
-    <!-- accelerators, e.g. ['<Super><Shift>v', 'Down', 'Return', '<Control>v'] -->
+    <!-- accelerators, e.g. ['<Super>c', 'Down', 'Return', '<Control>v'] -->
     <method name="Keys"><arg type="as" direction="in"/></method>
     <method name="Type"><arg type="s" direction="in"/></method>
   </interface>

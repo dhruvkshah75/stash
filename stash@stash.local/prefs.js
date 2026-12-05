@@ -28,14 +28,12 @@ export default class StashPreferences extends ExtensionPreferences {
 
         history.add(spin('history-size', 'Entries to keep',
             'Older entries are deleted, never archived', 5, 50, 1));
-        history.add(spin('max-text-kb', 'Largest text entry (KiB)',
-            'Longer copies are truncated', 16, 8192, 16));
 
         const keys = new Adw.PreferencesGroup({title: 'Shortcut'});
         page.add(keys);
 
         const shortcut = new Adw.EntryRow({
-            title: 'Open picker (e.g. <Super><Shift>v)',
+            title: 'Open picker (e.g. <Super>c)',
             use_markup: false, // the example would be parsed as Pango markup
             text: settings.get_strv('toggle-shortcut')[0] ?? '',
             show_apply_button: true,
