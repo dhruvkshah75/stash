@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.stash" path="/org/gnome/shell/extensions/stash/">
+    <key name="history-size" type="i">
+      <range min="5" max="50"/>
+      <default>15</default>
+      <summary>Number of recent clipboard entries to keep</summary>
+    </key>
+    <key name="max-text-kb" type="i">
+      <range min="16" max="8192"/>
+      <default>1024</default>
+      <summary>Maximum size of a stored text entry, in KiB</summary>
+    </key>
+    <key name="popup-idle-timeout" type="i">
+      <range min="10" max="3600"/>
+      <default>300</default>
+      <summary>Seconds the hidden popup process lingers before exiting</summary>
+    </key>
+    <key name="toggle-shortcut" type="as">
+      <default><![CDATA[['<Super><Shift>v']]]></default>
+      <summary>Keyboard shortcut to open the clipboard popup</summary>
+    </key>
+  </schema>
+</schemalist>
