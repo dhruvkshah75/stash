@@ -1,9 +1,9 @@
 {
   "uuid": "stash@stash.local",
   "name": "Stash",
-  "description": "Minimal clipboard history in the top bar. Keeps the most recent text, images and copied files (by reference) in memory only. Pick an entry and Ctrl+V pastes it; drag entries into apps or drop files onto the popup.",
+  "description": "Minimal, keyboard-first clipboard history. Super+Shift+V opens a centred picker of your recent text, images and copied files; arrow keys and Enter put an entry on the clipboard, then Ctrl+V pastes it. Kept in memory only.",
   "shell-version": ["46", "47"],
   "session-modes": ["user", "unlock-dialog"],
   "settings-schema": "org.gnome.shell.extensions.stash",
-  "version": 1
+  "version": 2
 }

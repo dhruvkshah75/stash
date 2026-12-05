@@ -16,6 +16,7 @@
  * @property {string} [mime]   kind === 'image'
  * @property {boolean} [owned] true if `path` belongs to us and must be deleted on eviction
  * @property {string[]} [uris] kind === 'files': references only, never copies
+ * @property {object} [meta]   display hints (line count, image size)
  */
 
 export const PREVIEW_CHARS = 280;
@@ -133,6 +134,7 @@ export class History {
                 path: i.path,
                 mime: i.mime,
                 uris: i.uris,
+                meta: i.meta,
             })),
         };
     }

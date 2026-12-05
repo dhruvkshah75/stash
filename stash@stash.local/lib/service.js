@@ -1,64 +1,38 @@
-// Session-bus interface the popup talks to. Exported on gnome-shell's own
-// connection under org.gnome.Shell, so no extra bus name is needed.
+// D-Bus objects, exported on gnome-shell's own session-bus connection.
 
 import Gio from 'gi://Gio';
 
-import {OBJECT_PATH, STASH_IFACE} from './iface.js';
+import {DEBUG_IFACE, OBJECT_PATH, STASH_IFACE} from './iface.js';
 
 export class StashService {
     /**
-     * @param {object} backend object implementing list/getText/select/remove/
-     *   clear/addUris/addText/addImage
+     * @param {object} backend {toggle(), debugList(), debugState(), debugKeys(), debugType()}
+     * @param {boolean} debug also export the test-only interface
      */
-    constructor(backend) {
+    constructor(backend, debug) {
         this._backend = backend;
-        this._impl = Gio.DBusExportedObject.wrapJSObject(STASH_IFACE, this);
+        this._impl = Gio.DBusExportedObject.wrapJSObject(STASH_IFACE, {
+            Toggle: () => this._backend?.toggle(),
+        });
         this._impl.export(Gio.DBus.session, OBJECT_PATH);
-    }
 
-    List() {
-        return JSON.stringify(this._backend.list());
-    }
-
-    GetText(id) {
-        return this._backend.getText(id);
-    }
-
-    Select(id) {
-        return this._backend.select(id);
-    }
-
-    Remove(id) {
-        this._backend.remove(id);
-    }
-
-    Clear() {
-        this._backend.clear();
-    }
-
-    AddUris(uris) {
-        this._backend.addUris(uris);
-    }
-
-    AddText(text) {
-        this._backend.addText(text);
-    }
-
-    AddImage(path) {
-        this._backend.addImage(path);
-    }
-
-    Toggle() {
-        this._backend.toggle();
-    }
-
-    emitChanged() {
-        this._impl.emit_signal('Changed', null);
+        this._debug = null;
+        if (debug) {
+            this._debug = Gio.DBusExportedObject.wrapJSObject(DEBUG_IFACE, {
+                List: () => JSON.stringify(this._backend.debugList()),
+                State: () => JSON.stringify(this._backend.debugState()),
+                Keys: keys => this._backend.debugKeys(keys),
+                Type: text => this._backend.debugType(text),
+            });
+            this._debug.export(Gio.DBus.session, OBJECT_PATH);
+        }
     }
 
     destroy() {
-        this._impl.unexport();
+        this._impl?.unexport();
+        this._debug?.unexport();
         this._impl = null;
+        this._debug = null;
         this._backend = null;
     }
 }

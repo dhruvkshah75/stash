@@ -9,8 +9,8 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 
-import {OWNED_MIME} from './iface.js';
 import {parseUriData} from './history.js';
+import {guard} from './safe.js';
 
 const CLIPBOARD = Meta.SelectionType.SELECTION_CLIPBOARD;
 
@@ -18,7 +18,8 @@ const FILE_MIMES = ['x-special/gnome-copied-files', 'text/uri-list'];
 const TEXT_MIMES = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'STRING'];
 // Password managers mark secrets this way (KeePassXC, Bitwarden, ...).
 const SECRET_MIMES = ['x-kde-passwordManagerHint'];
-const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
+// Images live in RAM (tmpfs): cap each one.
+export const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 
 /**
  * @typedef {{kind: 'text', text: string}
@@ -31,11 +32,13 @@ export class ClipboardWatcher {
      * @param {object} params
      * @param {(capture: Capture|null) => void} params.onCapture null = clipboard holds something we don't store
      * @param {(source: Meta.SelectionSource) => boolean} params.isOwnSource
+     * @param {() => void} params.onForeignOwner another app took the clipboard
      * @param {() => number} params.maxTextBytes
      */
-    constructor({onCapture, isOwnSource, maxTextBytes}) {
+    constructor({onCapture, isOwnSource, onForeignOwner, maxTextBytes}) {
         this._onCapture = onCapture;
         this._isOwnSource = isOwnSource;
+        this._onForeignOwner = onForeignOwner;
         this._maxTextBytes = maxTextBytes;
         this._selection = global.display.get_selection();
         this._signalId = 0;
@@ -46,7 +49,7 @@ export class ClipboardWatcher {
 
     enable() {
         this._signalId = this._selection.connect('owner-changed',
-            (_sel, type, source) => this._onOwnerChanged(type, source));
+            guard('owner-changed', (_sel, type, source) => this._onOwnerChanged(type, source)));
     }
 
     disable() {
@@ -68,12 +71,13 @@ export class ClipboardWatcher {
         // copy) into one read on the next idle cycle. No timer is left behind.
         this._pendingSource = source;
         if (!this._idleId) {
-            this._idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, guard('clipboard idle', () => {
                 this._idleId = 0;
-                this._read(this._pendingSource);
+                const source = this._pendingSource;
                 this._pendingSource = null;
+                this._read(source).catch(e => console.error(`Stash: clipboard read: ${e.message}`));
                 return GLib.SOURCE_REMOVE;
-            });
+            }, GLib.SOURCE_REMOVE));
         }
     }
 
@@ -82,16 +86,17 @@ export class ClipboardWatcher {
         this._cancellable?.cancel();
         if (!source || this._isOwnSource(source))
             return;
+        this._onForeignOwner();
         const cancellable = new Gio.Cancellable();
         this._cancellable = cancellable;
 
         const mimes = source.get_mimetypes() ?? [];
-        if (mimes.includes(OWNED_MIME) || mimes.some(m => SECRET_MIMES.includes(m)))
+        if (mimes.some(m => SECRET_MIMES.includes(m)))
             return;
 
         try {
             const capture = await this._extract(mimes, cancellable);
-            if (!cancellable.is_cancelled())
+            if (!cancellable.is_cancelled() && this._signalId)
                 this._onCapture(capture);
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))

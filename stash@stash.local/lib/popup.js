@@ -1,0 +1,559 @@
+// The clipboard picker: a centered, keyboard-first modal drawn by GNOME Shell
+// itself. No separate process and no app window, so it opens instantly.
+//
+// Keys: ↑/↓ (or Ctrl+P/N) move · PgUp/PgDn jump · Enter puts the entry on the
+// clipboard and closes · typing filters · Delete removes · Esc closes.
+
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Graphene from 'gi://Graphene';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
+import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
+
+import {guard} from './safe.js';
+
+const OPEN_TIME = 110;
+const CLOSE_TIME = 80;
+const HOME = GLib.get_home_dir();
+const STOP = Clutter.EVENT_STOP;
+const PROPAGATE = Clutter.EVENT_PROPAGATE;
+
+const State = {CLOSED: 0, OPEN: 1, CLOSING: 2};
+
+const ENTER_KEYS = new Set([Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_ISO_Enter]);
+const UP_KEYS = new Set([Clutter.KEY_Up, Clutter.KEY_KP_Up]);
+const DOWN_KEYS = new Set([Clutter.KEY_Down, Clutter.KEY_KP_Down]);
+const DELETE_KEYS = new Set([Clutter.KEY_Delete, Clutter.KEY_KP_Delete]);
+
+export const StashPopup = GObject.registerClass(
+class StashPopup extends St.Widget {
+    /**
+     * @param {object} params
+     * @param {() => {current: string|null, items: object[]}} params.getItems
+     * @param {(id: string) => void} params.onSelect
+     * @param {(id: string) => void} params.onRemove
+     * @param {() => void} params.onClear
+     */
+    _init({getItems, onSelect, onRemove, onClear}) {
+        super._init({
+            style_class: 'stash-backdrop',
+            reactive: true,
+            visible: false,
+            layout_manager: new Clutter.BinLayout(),
+        });
+        this._getItems = getItems;
+        this._onSelect = onSelect;
+        this._onRemove = onRemove;
+        this._onClear = onClear;
+
+        this._state = State.CLOSED;
+        this._grab = null;
+        this._rows = [];
+        this._selected = null;
+        this._mouseMoved = false;
+        this._clearArmId = 0;
+
+        this.add_constraint(new Clutter.BindConstraint({
+            source: global.stage,
+            coordinate: Clutter.BindCoordinate.ALL,
+        }));
+
+        // Centred on whichever monitor you are working on.
+        const monitorBox = new St.Widget({layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true});
+        this._monitorConstraint = new Layout.MonitorConstraint({primary: true});
+        monitorBox.add_constraint(this._monitorConstraint);
+        this.add_child(monitorBox);
+
+        this._card = new St.BoxLayout({
+            vertical: true,
+            reactive: true,
+            style_class: 'popup-menu-content stash-card',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._card.set_pivot_point(0.5, 0.5);
+        monitorBox.add_child(this._card);
+
+        this._buildHeader();
+        this._buildList();
+        this._buildFooter();
+
+        this.connect('button-press-event', guard('backdrop click', (_a, event) => {
+            if (!this._isInsideCard(event))
+                this.close();
+            return STOP;
+        }, STOP));
+        this.connect('touch-event', guard('backdrop touch', (_a, event) => {
+            if (event.type() === Clutter.EventType.TOUCH_BEGIN && !this._isInsideCard(event))
+                this.close();
+            return STOP;
+        }, STOP));
+        this.connect('motion-event', () => {
+            this._mouseMoved = true;
+            return PROPAGATE;
+        });
+        // Whatever happens, never leave the shell with a dangling input grab.
+        this.connect('destroy', () => {
+            this._disarmClear();
+            this._releaseGrab();
+        });
+
+        Main.layoutManager.modalDialogGroup.add_child(this);
+    }
+
+    get isOpen() {
+        return this._state === State.OPEN;
+    }
+
+    // ---- build ---------------------------------------------------------
+
+    _buildHeader() {
+        this._entry = new St.Entry({
+            style_class: 'stash-search',
+            hint_text: 'Search clipboard',
+            can_focus: true,
+            x_expand: true,
+            primary_icon: new St.Icon({icon_name: 'edit-find-symbolic', style_class: 'stash-search-icon'}),
+        });
+        this._entry.clutter_text.connect('key-press-event',
+            guard('key', (_a, event) => this._onKey(event), PROPAGATE));
+        this._entry.clutter_text.connect('text-changed', guard('filter', () => this._applyFilter()));
+        this._card.add_child(this._entry);
+    }
+
+    _buildList() {
+        this._list = new St.BoxLayout({vertical: true, style_class: 'stash-list', x_expand: true});
+        this._scroll = new St.ScrollView({
+            style_class: 'stash-scroll',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            x_expand: true,
+            child: this._list,
+        });
+        this._card.add_child(this._scroll);
+
+        this._empty = new St.Label({style_class: 'stash-empty', x_align: Clutter.ActorAlign.CENTER, opacity: 160});
+        this._card.add_child(this._empty);
+    }
+
+    _buildFooter() {
+        const footer = new St.BoxLayout({style_class: 'stash-footer', x_expand: true});
+        footer.add_child(new St.Label({
+            text: '↑↓  Select     Enter  Paste     Del  Remove     Esc  Close',
+            style_class: 'stash-hint',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            opacity: 140,
+        }));
+        this._clearButton = new St.Button({
+            label: 'Clear all',
+            style_class: 'stash-clear-button',
+            can_focus: false,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._clearButton.connect('clicked', guard('clear', () => this._onClearClicked()));
+        footer.add_child(this._clearButton);
+        this._card.add_child(footer);
+    }
+
+    _makeRow(item, isCurrent) {
+        const row = new St.Button({
+            style_class: 'popup-menu-item stash-row',
+            x_expand: true,
+            can_focus: false,
+            track_hover: false, // selection follows real pointer motion only
+        });
+        const box = new St.BoxLayout({style_class: 'stash-row-box', x_expand: true});
+        row.set_child(box);
+
+        const d = describe(item);
+        const lead = new St.Bin({style_class: 'stash-lead', y_align: Clutter.ActorAlign.CENTER});
+        if (d.thumb) {
+            // Loaded asynchronously and pre-scaled by St's texture cache.
+            lead.set_child(new St.Icon({gicon: new Gio.FileIcon({file: d.thumb}), style_class: 'stash-thumb'}));
+        } else {
+            lead.set_child(new St.Icon({
+                ...(d.gicon ? {gicon: d.gicon} : {icon_name: d.iconName}),
+                style_class: 'stash-icon',
+                opacity: 190,
+            }));
+        }
+        box.add_child(lead);
+
+        const labels = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        labels.add_child(new St.Label({text: d.title, style_class: 'stash-row-title'}));
+        if (d.subtitle)
+            labels.add_child(new St.Label({text: d.subtitle, style_class: 'stash-row-subtitle', opacity: 150}));
+        box.add_child(labels);
+
+        if (isCurrent) {
+            box.add_child(new St.Icon({
+                icon_name: 'object-select-symbolic',
+                style_class: 'stash-row-check',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
+        if (d.dim)
+            row.opacity = 140;
+
+        row._stashItem = item;
+        row._stashSearch = d.search;
+        row.connect('clicked', guard('row click', () => this._activate(row)));
+        row.connect('motion-event', () => {
+            if (this._mouseMoved && this._selected !== row)
+                this._setSelected(row, false);
+            return PROPAGATE;
+        });
+        return row;
+    }
+
+    _rebuild() {
+        this._list.destroy_all_children();
+        this._selected = null;
+        let data;
+        try {
+            data = this._getItems();
+        } catch (e) {
+            console.error(`Stash: listing history failed: ${e.message}`);
+            data = {current: null, items: []};
+        }
+        this._rows = [];
+        for (const item of data.items) {
+            try {
+                const row = this._makeRow(item, item.id === data.current);
+                this._rows.push(row);
+                this._list.add_child(row);
+            } catch (e) {
+                console.error(`Stash: could not render an entry: ${e.message}`);
+            }
+        }
+        this._applyFilter();
+    }
+
+    // ---- open / close --------------------------------------------------
+
+    open() {
+        if (this._state === State.OPEN)
+            return true;
+        if (this._state === State.CLOSING)
+            this.remove_all_transitions(); // completes the close synchronously
+
+        try {
+            const monitor = global.display.get_current_monitor();
+            this._monitorConstraint.index = monitor;
+            const geometry = Main.layoutManager.monitors[monitor] ?? Main.layoutManager.primaryMonitor;
+            const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+            this._scroll.style = `max-height: ${Math.round(geometry.height * 0.5 / scaleFactor)}px;`;
+
+            this._mouseMoved = false;
+            this._disarmClear();
+            this._entry.text = '';
+            this._rebuild();
+        } catch (e) {
+            console.error(`Stash: preparing popup failed: ${e.message}`);
+        }
+
+        this.show();
+        const grab = Main.pushModal(this, {actionMode: Shell.ActionMode.SYSTEM_MODAL});
+        if (grab.get_seat_state() !== Clutter.GrabState.ALL) {
+            // Something else holds the input (e.g. another dialog). Back off.
+            Main.popModal(grab);
+            this.hide();
+            this._list.destroy_all_children();
+            return false;
+        }
+        this._grab = grab;
+        this._state = State.OPEN;
+        try {
+            this._entry.grab_key_focus();
+            this.opacity = 0;
+            this._card.set_scale(0.97, 0.97);
+            this.ease({opacity: 255, duration: OPEN_TIME, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            this._card.ease({scale_x: 1, scale_y: 1, duration: OPEN_TIME, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        } catch (e) {
+            console.error(`Stash: opening popup failed: ${e.message}`);
+            this.close(true);
+            return false;
+        }
+        return true;
+    }
+
+    /** @param {boolean} [instant] skip the fade (lock screen, disable) */
+    close(instant = false) {
+        if (this._state !== State.OPEN)
+            return;
+        this._state = State.CLOSING;
+        // Give the keyboard back right away so Ctrl+V works immediately.
+        this._releaseGrab();
+        this._disarmClear();
+
+        if (instant) {
+            this._finishClose();
+            return;
+        }
+        this.remove_all_transitions();
+        this.ease({
+            opacity: 0,
+            duration: CLOSE_TIME,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: () => this._finishClose(),
+        });
+    }
+
+    _finishClose() {
+        if (this._state !== State.CLOSING)
+            return;
+        this._state = State.CLOSED;
+        this.hide();
+        // Drop rows (and their thumbnails) until next time.
+        this._list.destroy_all_children();
+        this._rows = [];
+        this._selected = null;
+    }
+
+    _releaseGrab() {
+        if (!this._grab)
+            return;
+        const grab = this._grab;
+        this._grab = null;
+        try {
+            Main.popModal(grab);
+        } catch (e) {
+            console.error(`Stash: releasing grab failed: ${e.message}`);
+        }
+    }
+
+    _isInsideCard(event) {
+        const [x, y] = event.get_coords();
+        return this._card.get_transformed_extents().contains_point(new Graphene.Point({x, y}));
+    }
+
+    // ---- selection -----------------------------------------------------
+
+    _visibleRows() {
+        return this._rows.filter(r => r.visible);
+    }
+
+    _setSelected(row, scroll = true) {
+        if (this._selected === row)
+            return;
+        this._selected?.remove_style_pseudo_class('focus');
+        this._selected = row;
+        if (!row)
+            return;
+        row.add_style_pseudo_class('focus');
+        if (scroll && row.get_stage()) {
+            try {
+                ensureActorVisibleInScrollView(this._scroll, row);
+            } catch {}
+        }
+    }
+
+    _move(delta) {
+        const rows = this._visibleRows();
+        if (!rows.length)
+            return;
+        const i = rows.indexOf(this._selected);
+        const next = i < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, i + delta));
+        this._setSelected(rows[next]);
+    }
+
+    _applyFilter() {
+        const q = this._entry.get_text().trim().toLowerCase();
+        for (const row of this._rows)
+            row.visible = !q || row._stashSearch.includes(q);
+        const rows = this._visibleRows();
+        this._setSelected(null);
+        this._setSelected(rows[0] ?? null);
+        this._scroll.vadjustment.value = 0;
+
+        const none = rows.length === 0;
+        this._scroll.visible = !none;
+        this._empty.visible = none;
+        this._empty.text = this._rows.length ? 'No matches' : 'Nothing copied yet';
+        this._clearButton.visible = this._rows.length > 0;
+    }
+
+    _activate(row) {
+        if (!row || this._state !== State.OPEN)
+            return;
+        try {
+            this._onSelect(row._stashItem.id);
+        } finally {
+            this.close();
+        }
+    }
+
+    _removeSelected() {
+        const row = this._selected;
+        if (!row)
+            return;
+        const rows = this._visibleRows();
+        const i = rows.indexOf(row);
+        try {
+            this._onRemove(row._stashItem.id);
+        } catch (e) {
+            console.error(`Stash: remove failed: ${e.message}`);
+        }
+        this._rows = this._rows.filter(r => r !== row);
+        this._selected = null;
+        row.destroy();
+        const left = this._visibleRows();
+        this._setSelected(left[Math.min(i, left.length - 1)] ?? null);
+        if (!this._rows.length)
+            this._applyFilter();
+    }
+
+    // ---- keys ----------------------------------------------------------
+
+    _onKey(event) {
+        const sym = event.get_key_symbol();
+        const state = event.get_state();
+        const ctrl = (state & Clutter.ModifierType.CONTROL_MASK) !== 0;
+        const superKey = (state & (Clutter.ModifierType.SUPER_MASK | Clutter.ModifierType.MOD4_MASK)) !== 0;
+
+        if (sym === Clutter.KEY_Escape) {
+            if (this._entry.get_text())
+                this._entry.set_text('');
+            else
+                this.close();
+            return STOP;
+        }
+        // The open shortcut (Super+…+V) closes it again.
+        if (superKey && (sym === Clutter.KEY_v || sym === Clutter.KEY_V)) {
+            this.close();
+            return STOP;
+        }
+        if (UP_KEYS.has(sym) || (ctrl && sym === Clutter.KEY_p) || sym === Clutter.KEY_ISO_Left_Tab) {
+            this._move(-1);
+            return STOP;
+        }
+        if (DOWN_KEYS.has(sym) || (ctrl && sym === Clutter.KEY_n) || sym === Clutter.KEY_Tab) {
+            this._move(1);
+            return STOP;
+        }
+        if (sym === Clutter.KEY_Page_Up || sym === Clutter.KEY_KP_Page_Up) {
+            this._move(-6);
+            return STOP;
+        }
+        if (sym === Clutter.KEY_Page_Down || sym === Clutter.KEY_KP_Page_Down) {
+            this._move(6);
+            return STOP;
+        }
+        if (ENTER_KEYS.has(sym)) {
+            this._activate(this._selected);
+            return STOP;
+        }
+        if (DELETE_KEYS.has(sym)) {
+            // Delete edits the search text unless the cursor is at its end.
+            const text = this._entry.clutter_text;
+            const pos = text.get_cursor_position();
+            if (pos === -1 || pos >= text.get_text().length) {
+                this._removeSelected();
+                return STOP;
+            }
+        }
+        return PROPAGATE;
+    }
+
+    vfunc_key_press_event(event) {
+        // Only for when the search field somehow lost key focus; keys that
+        // merely bubble up from it were already handled there.
+        return guard('key (fallback)', () => {
+            const focus = global.stage.key_focus;
+            if (focus && this._entry.contains(focus))
+                return PROPAGATE;
+            const handled = this._onKey(event);
+            if (handled !== STOP)
+                this._entry.grab_key_focus();
+            return handled;
+        }, STOP)();
+    }
+
+    // ---- clear ---------------------------------------------------------
+
+    _onClearClicked() {
+        if (!this._clearArmId) {
+            this._clearButton.label = 'Click again to clear';
+            this._clearButton.add_style_class_name('armed');
+            this._clearArmId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
+                this._clearArmId = 0;
+                this._disarmClear();
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
+        this._disarmClear();
+        this._onClear();
+        this._rebuild();
+        this._entry.grab_key_focus();
+    }
+
+    _disarmClear() {
+        if (this._clearArmId)
+            GLib.source_remove(this._clearArmId);
+        this._clearArmId = 0;
+        if (this._clearButton) {
+            this._clearButton.label = 'Clear all';
+            this._clearButton.remove_style_class_name('armed');
+        }
+    }
+});
+
+// ---- presentation helpers ----------------------------------------------
+
+function describe(item) {
+    switch (item.kind) {
+    case 'text': {
+        const lines = item.meta?.lines ?? 1;
+        return {
+            iconName: 'text-x-generic-symbolic',
+            title: item.preview || ' ',
+            subtitle: lines > 1 ? `${lines} lines` : '',
+            search: (item.preview ?? '').toLowerCase(),
+        };
+    }
+    case 'image': {
+        const {width, height} = item.meta ?? {};
+        return {
+            thumb: Gio.File.new_for_path(item.path),
+            title: 'Image',
+            subtitle: width ? `${width} × ${height}` : '',
+            search: 'image picture screenshot',
+        };
+    }
+    case 'files': {
+        const files = item.uris.map(u => Gio.File.new_for_uri(u));
+        const first = files[0];
+        const name = first.get_basename() ?? first.get_uri();
+        const [type] = Gio.content_type_guess(name, null);
+        const exists = first.query_exists(null);
+        let subtitle;
+        if (!exists) {
+            subtitle = 'Missing';
+        } else if (files.length > 1) {
+            subtitle = `and ${files.length - 1} more`;
+        } else {
+            const dir = first.get_parent()?.get_path() ?? '';
+            subtitle = dir.startsWith(HOME) ? `~${dir.slice(HOME.length)}` : dir;
+        }
+        const isImage = exists && files.length === 1 && Gio.content_type_is_a(type, 'image/*');
+        return {
+            thumb: isImage ? first : null,
+            gicon: isImage ? null : Gio.content_type_get_symbolic_icon(type),
+            title: name,
+            subtitle,
+            dim: !exists,
+            search: files.map(f => f.get_basename() ?? '').join(' ').toLowerCase(),
+        };
+    }
+    }
+    return {iconName: 'edit-paste-symbolic', title: '?', search: ''};
+}

@@ -20,10 +20,11 @@ uninstall:
 	rm -f $(DEST)
 
 pack: schemas
-	gnome-extensions pack $(SRC) --force --extra-source=lib --extra-source=popup --out-dir=$(CURDIR)
+	gnome-extensions pack $(SRC) --force --extra-source=lib --extra-source=icons --out-dir=$(CURDIR)
 
 test:
 	gjs -m tests/history.test.js
+	gjs -m tests/formats.test.js
 
 # A nested GNOME Shell for testing without logging out. It uses its own dconf
 # in .nested/ (your real settings are untouched) and makes D-Bus-activated

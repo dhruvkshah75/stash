@@ -1,4 +1,7 @@
-// Stash: minimal clipboard history for GNOME Shell.
+// Stash: a minimal, keyboard-first clipboard history for GNOME Shell.
+//
+// Super+Shift+V (or the top-bar icon) opens a centred picker drawn by the
+// shell itself. ↑/↓ + Enter puts an entry on the clipboard; Ctrl+V pastes it.
 //
 // Everything lives in RAM: text in the shell's memory, image bytes in
 // $XDG_RUNTIME_DIR/stash (tmpfs, wiped at logout), files as URI references.
@@ -20,17 +23,20 @@ import {History} from './lib/history.js';
 import {ClipboardWatcher} from './lib/capture.js';
 import {ClipboardWriter} from './lib/clipboardWriter.js';
 import {StashService} from './lib/service.js';
-import {PopupManager} from './lib/popupManager.js';
+import {StashPopup} from './lib/popup.js';
+import {pngSize} from './lib/formats.js';
+import {guard} from './lib/safe.js';
+import {DebugKeyboard} from './lib/debugKeyboard.js';
 
 const IMAGE_EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp'};
 
 const StashButton = GObject.registerClass(
 class StashButton extends PanelMenu.Button {
-    _init(onActivate) {
-        super._init(0.5, 'Stash', true);
+    _init(iconPath, onActivate) {
+        super._init(0.5, 'Clipboard history', true);
         this._onActivate = onActivate;
         this.add_child(new St.Icon({
-            icon_name: 'edit-paste-symbolic',
+            gicon: Gio.icon_new_for_string(iconPath),
             style_class: 'system-status-icon',
         }));
     }
@@ -59,58 +65,58 @@ export default class StashExtension extends Extension {
         });
         this._writer = new ClipboardWriter();
         this._watcher = new ClipboardWatcher({
-            onCapture: c => this._onCapture(c),
-            isOwnSource: s => this._writer.isOwnSource(s),
+            onCapture: guard('capture', c => this._onCapture(c)),
+            isOwnSource: s => this._writer?.isOwnSource(s) ?? false,
+            onForeignOwner: () => this._writer?.release(),
             maxTextBytes: () => this._settings.get_int('max-text-kb') * 1024,
         });
-        this._service = new StashService(this);
 
-        this._button = new StashButton(() => this._popup.toggle());
+        const debug = GLib.getenv('STASH_DEBUG') === '1';
+        this._debugKeyboard = null;
+        this._service = new StashService(this, debug);
+
+        this._button = new StashButton(
+            GLib.build_filenamev([this.path, 'icons', 'stash-symbolic.svg']),
+            guard('icon click', () => this.toggle()));
         Main.panel.addToStatusArea(this.uuid, this._button);
 
-        this._popup = new PopupManager({
-            extensionPath: this.path,
-            anchor: this._button,
-            idleTimeout: () => this._settings.get_int('popup-idle-timeout'),
-            onVisibleChanged: visible => {
-                if (visible)
-                    this._button.add_style_pseudo_class('checked');
-                else
-                    this._button.remove_style_pseudo_class('checked');
-            },
-        });
+        this._popup = null; // built on first use
 
         Main.wm.addKeybinding('toggle-shortcut', this._settings,
             Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
             Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW,
-            () => this._popup.toggle());
+            guard('shortcut', () => this.toggle()));
 
-        this._settings.connectObject('changed::history-size', () => {
+        this._settings.connectObject('changed::history-size', guard('history-size', () => {
             this._history.setLimit(this._settings.get_int('history-size'));
-            this._changed();
-        }, this);
+        }), this);
 
         // History survives the lock screen (hence the unlock-dialog session
-        // mode), but the popup must not.
-        Main.sessionMode.connectObject('updated', () => {
+        // mode), but the picker must never stay open across it.
+        Main.sessionMode.connectObject('updated', guard('session mode', () => {
             if (Main.sessionMode.isLocked)
-                this._popup.kill();
-        }, this);
+                this._popup?.close(true);
+        }), this);
+        Main.layoutManager.connectObject('monitors-changed',
+            guard('monitors changed', () => this._popup?.close(true)), this);
 
         this._watcher.enable();
     }
 
     disable() {
         Main.sessionMode.disconnectObject(this);
+        Main.layoutManager.disconnectObject(this);
         this._settings.disconnectObject(this);
         Main.wm.removeKeybinding('toggle-shortcut');
 
         this._watcher.disable();
         this._watcher = null;
-        this._popup.destroy();
+        this._popup?.destroy(); // also releases its input grab if open
         this._popup = null;
         this._service.destroy();
         this._service = null;
+        this._debugKeyboard?.destroy();
+        this._debugKeyboard = null;
         this._button.destroy();
         this._button = null;
         this._writer.destroy();
@@ -122,15 +128,55 @@ export default class StashExtension extends Extension {
         this._settings = null;
     }
 
+    // ---- picker --------------------------------------------------------
+
+    toggle() {
+        if (this._popup?.isOpen) {
+            this._popup.close();
+            return;
+        }
+        // Don't stack on top of another system dialog, lock screen, etc.
+        if (Main.actionMode !== Shell.ActionMode.NORMAL && Main.actionMode !== Shell.ActionMode.OVERVIEW)
+            return;
+        this._popup ??= new StashPopup({
+            getItems: () => this._history.toJSON(),
+            onSelect: guard('select', id => this._select(id)),
+            onRemove: guard('remove', id => this._history.remove(id)),
+            onClear: guard('clear', () => this._history.clear()),
+        });
+        this._popup.open();
+    }
+
+    _select(id) {
+        const item = this._history.get(id);
+        if (!item)
+            return;
+        switch (item.kind) {
+        case 'text':
+            this._writer.setText(item.text);
+            break;
+        case 'image': {
+            // tmpfs read: a memory copy, done synchronously so an immediate
+            // Ctrl+V after Enter already sees the image.
+            const [, contents] = Gio.File.new_for_path(item.path).load_contents(null);
+            this._writer.setImage(item.mime, new GLib.Bytes(contents));
+            break;
+        }
+        case 'files':
+            this._writer.setFiles(item.uris);
+            break;
+        }
+        this._history.promote(id);
+    }
+
     // ---- capture -------------------------------------------------------
 
     _onCapture(capture) {
+        if (!this._history)
+            return;
         if (!capture) {
-            // Something we don't keep (or empty) is on the clipboard now.
-            if (this._history.currentId !== null) {
-                this._history.currentId = null;
-                this._changed();
-            }
+            // Something we don't keep is on the clipboard now.
+            this._history.currentId = null;
             return;
         }
 
@@ -141,43 +187,38 @@ export default class StashExtension extends Extension {
             const cur = this._history.get(this._history.currentId);
             if (cur?.kind === 'files' && isFilesEcho(capture.text, cur.uris))
                 return;
-            this._history.add({kind: 'text', text: capture.text, hash: sha1(`t:${capture.text}`)});
+            const lines = capture.text.trim().split('\n').length;
+            this._history.add({kind: 'text', text: capture.text, hash: sha1(`t:${capture.text}`), meta: {lines}});
             break;
         }
         case 'files':
             this._history.add({kind: 'files', uris: capture.uris, hash: sha1(`f:${capture.uris.join('\n')}`)});
             break;
         case 'image':
-            this._addImageBytes(capture.mime, capture.bytes, true);
-            return; // _changed() after the async write
+            this._addImage(capture.mime, capture.bytes);
+            break;
         }
-        this._changed();
     }
 
-    _addImageBytes(mime, bytes, current) {
+    _addImage(mime, bytes) {
         const hash = GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA1, bytes);
         if (this._history.findByHash(hash)) {
-            this._history.add({kind: 'image', hash}, {current});
-            this._changed();
+            this._history.add({kind: 'image', hash});
             return;
         }
+        const size = mime === 'image/png' && bytes.get_size() >= 24
+            ? pngSize(bytes.new_from_bytes(0, 24).toArray()) : null;
         const path = GLib.build_filenamev([this._dir, `${hash.slice(0, 20)}.${IMAGE_EXT[mime] ?? 'img'}`]);
         const dir = this._dir;
         Gio.File.new_for_path(path).replace_contents_bytes_async(bytes, null, false,
-            Gio.FileCreateFlags.REPLACE_DESTINATION, null, (file, res) => {
-                try {
-                    file.replace_contents_finish(res);
-                } catch (e) {
-                    console.warn(`Stash: could not store image: ${e.message}`);
-                    return;
-                }
-                if (this._dir !== dir) { // disabled meanwhile
+            Gio.FileCreateFlags.REPLACE_DESTINATION, null, guard('store image', (file, res) => {
+                file.replace_contents_finish(res);
+                if (this._dir !== dir || !this._history) { // disabled meanwhile
                     file.delete(null);
                     return;
                 }
-                this._history.add({kind: 'image', mime, path, owned: true, hash}, {current});
-                this._changed();
-            });
+                this._history.add({kind: 'image', mime, path, owned: true, hash, meta: size ?? {}});
+            }));
     }
 
     _release(item) {
@@ -195,82 +236,30 @@ export default class StashExtension extends Extension {
         return !!this._dir && parent?.get_path() === this._dir;
     }
 
-    _changed() {
-        this._service?.emitChanged();
-    }
+    // ---- test-only D-Bus backend (STASH_DEBUG=1) ----------------------
 
-    // ---- D-Bus backend (called by StashService) -----------------------
-
-    toggle() {
-        this._popup.toggle();
-    }
-
-    list() {
+    debugList() {
         return this._history.toJSON();
     }
 
-    getText(id) {
-        return this._history.get(id)?.text ?? '';
+    debugState() {
+        const popup = this._popup;
+        return {
+            open: popup?.isOpen ?? false,
+            selected: popup?._selected?._stashItem?.id ?? null,
+            visible: popup?._visibleRows().map(r => r._stashItem.id) ?? [],
+            actionMode: Main.actionMode,
+        };
     }
 
-    select(id) {
-        const item = this._history.get(id);
-        if (!item)
-            return false;
-        try {
-            if (item.kind === 'text') {
-                this._writer.setText(item.text);
-            } else if (item.kind === 'image') {
-                const [, contents] = Gio.File.new_for_path(item.path).load_contents(null);
-                this._writer.setBytes(item.mime, new GLib.Bytes(contents));
-            }
-            // 'files': the popup owns a multi-format clipboard itself.
-        } catch (e) {
-            console.warn(`Stash: could not select item: ${e.message}`);
-            return false;
-        }
-        this._history.promote(id);
-        this._changed();
-        return true;
+    debugKeys(keys) {
+        this._debugKeyboard ??= new DebugKeyboard();
+        this._debugKeyboard.keys(keys);
     }
 
-    remove(id) {
-        if (this._history.remove(id))
-            this._changed();
-    }
-
-    clear() {
-        this._history.clear();
-        this._changed();
-    }
-
-    addUris(uris) {
-        const files = uris.filter(u => u.startsWith('file://'));
-        if (!files.length)
-            return;
-        this._history.add({kind: 'files', uris: files, hash: sha1(`f:${files.join('\n')}`)}, {current: false});
-        this._changed();
-    }
-
-    addText(text) {
-        const max = this._settings.get_int('max-text-kb') * 1024;
-        const t = text.length > max ? text.slice(0, max) : text;
-        if (!t.trim())
-            return;
-        this._history.add({kind: 'text', text: t, hash: sha1(`t:${t}`)}, {current: false});
-        this._changed();
-    }
-
-    addImage(path) {
-        // Only accept files the popup wrote into our private tmpfs dir.
-        if (!this._isInDir(path))
-            return;
-        const file = Gio.File.new_for_path(path);
-        const [, contents] = file.load_contents(null);
-        const bytes = new GLib.Bytes(contents);
-        const hash = GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA1, bytes);
-        this._history.add({kind: 'image', mime: 'image/png', path, owned: true, hash}, {current: false});
-        this._changed();
+    debugType(text) {
+        this._debugKeyboard ??= new DebugKeyboard();
+        this._debugKeyboard.type(text);
     }
 }
 
