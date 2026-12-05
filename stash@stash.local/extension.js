@@ -135,9 +135,15 @@ export default class StashExtension extends Extension {
         }
 
         switch (capture.kind) {
-        case 'text':
+        case 'text': {
+            // When the app that copied files quits, Mutter keeps only the
+            // plain-text form (the paths) alive. Don't record that echo.
+            const cur = this._history.get(this._history.currentId);
+            if (cur?.kind === 'files' && isFilesEcho(capture.text, cur.uris))
+                return;
             this._history.add({kind: 'text', text: capture.text, hash: sha1(`t:${capture.text}`)});
             break;
+        }
         case 'files':
             this._history.add({kind: 'files', uris: capture.uris, hash: sha1(`f:${capture.uris.join('\n')}`)});
             break;
@@ -194,6 +200,10 @@ export default class StashExtension extends Extension {
     }
 
     // ---- D-Bus backend (called by StashService) -----------------------
+
+    toggle() {
+        this._popup.toggle();
+    }
 
     list() {
         return this._history.toJSON();
@@ -266,6 +276,12 @@ export default class StashExtension extends Extension {
 
 function sha1(str) {
     return GLib.compute_checksum_for_string(GLib.ChecksumType.SHA1, str, -1);
+}
+
+function isFilesEcho(text, uris) {
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    return lines.length === uris.length && lines.every((l, i) =>
+        l === uris[i] || l === Gio.File.new_for_uri(uris[i]).get_path());
 }
 
 function wipeDir(path) {

@@ -42,6 +42,8 @@ export const STASH_IFACE = `
     <method name="AddImage">
       <arg type="s" direction="in" name="path"/>
     </method>
+    <!-- Show/hide the popup (for scripts and custom shortcuts). -->
+    <method name="Toggle"/>
     <signal name="Changed"/>
   </interface>
 </node>`;

@@ -48,6 +48,10 @@ export class StashService {
         this._backend.addImage(path);
     }
 
+    Toggle() {
+        this._backend.toggle();
+    }
+
     emitChanged() {
         this._impl.emit_signal('Changed', null);
     }

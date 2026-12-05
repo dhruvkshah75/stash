@@ -8,6 +8,7 @@ import GdkPixbuf from 'gi://GdkPixbuf';
 import Gtk from 'gi://Gtk?version=4.0';
 
 const LEAD = 40;
+const THUMB = LEAD * 2; // texture size, HiDPI headroom
 const HOME = GLib.get_home_dir();
 
 // path → Gdk.Texture, shared across refreshes. Pruned by the window.
@@ -30,12 +31,15 @@ class StashRow extends Gtk.ListBoxRow {
         const box = new Gtk.Box({spacing: 10});
         this.set_child(box);
 
+        // Fixed square; explicit hexpand:false stops children's expand flags
+        // from leaking into the row layout.
         const lead = new Gtk.Box({
             width_request: LEAD, height_request: LEAD,
-            halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER,
+            hexpand: false, vexpand: false,
+            halign: Gtk.Align.START, valign: Gtk.Align.CENTER,
             overflow: Gtk.Overflow.HIDDEN,
-            css_classes: ['stash-lead'],
         });
+        lead.add_css_class('stash-lead');
         box.append(lead);
 
         const labels = new Gtk.Box({
@@ -65,8 +69,9 @@ class StashRow extends Gtk.ListBoxRow {
 
         const remove = new Gtk.Button({
             icon_name: 'window-close-symbolic', valign: Gtk.Align.CENTER,
-            tooltip_text: 'Remove', css_classes: ['flat', 'circular', 'stash-remove'],
+            tooltip_text: 'Remove',
         });
+        ['flat', 'circular', 'stash-remove'].forEach(c => remove.add_css_class(c));
         remove.connect('clicked', () => onRemove(this));
         box.append(remove);
 
@@ -83,10 +88,7 @@ class StashRow extends Gtk.ListBoxRow {
     }
 
     _icon(lead, name) {
-        lead.append(new Gtk.Image({
-            icon_name: name, hexpand: true, halign: Gtk.Align.CENTER,
-            pixel_size: 18, css_classes: ['dim-label'],
-        }));
+        lead.append(centered(new Gtk.Image({icon_name: name, pixel_size: 18})));
     }
 
     _buildText(lead) {
@@ -133,27 +135,20 @@ class StashRow extends Gtk.ListBoxRow {
         if (exists && files.length === 1 && Gio.content_type_is_a(type, 'image/*'))
             this._thumb(lead, first.get_path());
         else
-            lead.append(new Gtk.Image({
-                gicon: Gio.content_type_get_symbolic_icon(type),
-                hexpand: true, halign: Gtk.Align.CENTER, pixel_size: 18,
-                css_classes: ['dim-label'],
-            }));
+            lead.append(centered(new Gtk.Image({gicon: Gio.content_type_get_symbolic_icon(type), pixel_size: 18})));
     }
 
     _thumb(lead, path) {
-        const picture = new Gtk.Picture({
-            content_fit: Gtk.ContentFit.COVER, can_shrink: true,
-            width_request: LEAD, height_request: LEAD, hexpand: true,
-        });
-        lead.append(picture);
+        const image = new Gtk.Image({pixel_size: LEAD, hexpand: true});
+        lead.append(image);
         lead.add_css_class('stash-lead-thumb');
 
         const cached = thumbCache.get(path);
         if (cached) {
-            picture.paintable = cached;
+            image.paintable = cached;
             return;
         }
-        // Decode off the main loop, scaled down (headroom for HiDPI + cover crop).
+        // Decode off the main loop at reduced size, then centre-crop square.
         const file = Gio.File.new_for_path(path);
         file.read_async(GLib.PRIORITY_DEFAULT, null, (f, res) => {
             let stream;
@@ -162,14 +157,29 @@ class StashRow extends Gtk.ListBoxRow {
             } catch {
                 return;
             }
-            GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(stream, LEAD * 4, LEAD * 4, true, null, (_s, r) => {
+            GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(stream, THUMB * 4, THUMB * 4, true, null, (_s, r) => {
                 try {
-                    const texture = Gdk.Texture.new_for_pixbuf(GdkPixbuf.Pixbuf.new_from_stream_finish(r));
+                    const texture = Gdk.Texture.new_for_pixbuf(squareCrop(GdkPixbuf.Pixbuf.new_from_stream_finish(r)));
                     thumbCache.set(path, texture);
-                    picture.paintable = texture;
+                    image.paintable = texture;
                 } catch {}
                 stream.close_async(GLib.PRIORITY_DEFAULT, null, null);
             });
         });
     }
 });
+
+function centered(widget) {
+    widget.set_halign(Gtk.Align.CENTER);
+    widget.set_valign(Gtk.Align.CENTER);
+    widget.set_hexpand(true);
+    widget.add_css_class('dim-label');
+    return widget;
+}
+
+function squareCrop(pixbuf) {
+    const w = pixbuf.get_width(), h = pixbuf.get_height();
+    const side = Math.min(w, h);
+    const sub = pixbuf.new_subpixbuf(Math.floor((w - side) / 2), Math.floor((h - side) / 2), side, side);
+    return side > THUMB ? sub.scale_simple(THUMB, THUMB, GdkPixbuf.InterpType.BILINEAR) : sub;
+}

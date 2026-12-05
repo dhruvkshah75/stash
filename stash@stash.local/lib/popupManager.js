@@ -35,6 +35,8 @@ export class PopupManager {
         this._client = null;
         this._window = null;
         this._hiddenAt = 0;
+        this._idleId = 0;
+        this._pending = [];
 
         global.display.connectObject('window-created',
             (_display, win) => this._onWindowCreated(win), this);
@@ -60,6 +62,10 @@ export class PopupManager {
     }
 
     destroy() {
+        if (this._idleId)
+            GLib.source_remove(this._idleId);
+        this._idleId = 0;
+        this._pending = [];
         global.display.disconnectObject(this);
         this._window?.disconnectObject(this);
         this.kill();
@@ -90,6 +96,9 @@ export class PopupManager {
         const argv = [gjs, '-m', this._script];
         const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
         launcher.setenv('STASH_IDLE_TIMEOUT', String(this._idleTimeout()), true);
+        // A small list doesn't need a GL context: the software renderer
+        // needs about a third of the memory.
+        launcher.setenv('GSK_RENDERER', GLib.getenv('STASH_GSK_RENDERER') ?? 'cairo', true);
 
         try {
             if (Meta.is_wayland_compositor()) {
@@ -136,21 +145,23 @@ export class PopupManager {
             return;
 
         this._client?.hide_from_window_list(win);
-        win.make_above();
-        win.stick();
 
         const actor = win.get_compositor_private();
         // A popover should appear instantly, not zoom in like an app window.
         if (actor)
             Main.wm.skipNextEffect(actor);
 
-        const placeAndFocus = () => {
+        // Restacking/focusing from inside a frame (first-frame is emitted
+        // mid-paint) trips a Mutter assertion and aborts the shell, so all
+        // window manipulation is deferred to an idle callback.
+        actor?.connectObject('first-frame', () => this._defer(win, () => {
+            win.make_above();
+            win.stick();
             this._place(win);
             Main.activateWindow(win);
-        };
-        actor?.connectObject('first-frame', placeAndFocus, this);
+        }), this);
         win.connectObject(
-            'size-changed', () => this._place(win),
+            'size-changed', () => this._defer(win, () => this._place(win)),
             'unmanaging', () => {
                 const a = win.get_compositor_private();
                 if (a)
@@ -162,6 +173,20 @@ export class PopupManager {
                     this._setWindow(null);
             }, this);
         this._setWindow(win);
+    }
+
+    _defer(win, fn) {
+        this._pending.push(fn);
+        if (this._idleId)
+            return;
+        this._idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._idleId = 0;
+            const pending = this._pending;
+            this._pending = [];
+            if (this._window === win)
+                pending.forEach(f => f());
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _place(win) {

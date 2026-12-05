@@ -51,8 +51,8 @@ function armIdleQuit() {
     });
 }
 
-function addAction(name, fn) {
-    const action = new Gio.SimpleAction({name});
+function addAction(name, fn, parameterType = null) {
+    const action = new Gio.SimpleAction({name, parameter_type: parameterType});
     action.connect('activate', fn);
     app.add_action(action);
 }
@@ -68,6 +68,9 @@ app.connect('startup', () => {
         getWindow().showPopup();
     });
     addAction('hide', () => window?.hidePopup());
+    // Pick an entry by id without the UI (scripting/tests).
+    addAction('select', (_a, param) => getWindow().selectById(param.unpack()),
+        new GLib.VariantType('s'));
     addAction('toggle', () => {
         cancelIdleQuit();
         getWindow().togglePopup();

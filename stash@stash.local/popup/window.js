@@ -29,8 +29,9 @@ class StashWindow extends Adw.ApplicationWindow {
             default_width: 380,
             resizable: false,
             hide_on_close: true,
-            css_classes: ['stash'],
         });
+        // add (not set) so libadwaita's default window classes stay.
+        this.add_css_class('stash');
         this._onHidden = onHidden;
         this._dirty = true;
         this._dragging = false;
@@ -67,6 +68,14 @@ class StashWindow extends Adw.ApplicationWindow {
         this.set_visible(false);
     }
 
+    selectById(id) {
+        if (this._dirty)
+            this._refresh();
+        const row = [...this._rows()].find(r => r.item?.id === id);
+        if (row)
+            this._select(row);
+    }
+
     togglePopup() {
         if (this.visible)
             this.hidePopup();
@@ -98,14 +107,15 @@ class StashWindow extends Adw.ApplicationWindow {
         this._pin = new Gtk.ToggleButton({
             icon_name: 'view-pin-symbolic', valign: Gtk.Align.CENTER,
             tooltip_text: 'Keep open — for dragging files in',
-            css_classes: ['flat'],
         });
+        this._pin.add_css_class('flat');
         header.append(this._pin);
 
         this._clear = new Gtk.Button({
             icon_name: 'user-trash-symbolic', valign: Gtk.Align.CENTER,
-            tooltip_text: 'Clear history', css_classes: ['flat'],
+            tooltip_text: 'Clear history',
         });
+        this._clear.add_css_class('flat');
         this._clear.connect('clicked', () => this._onClearClicked());
         header.append(this._clear);
 
