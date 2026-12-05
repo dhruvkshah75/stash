@@ -7,63 +7,71 @@
 }
 
 .stash-card {
-  width: 30em;
-  padding: 8px;
-  spacing: 4px;
-  border-radius: 14px;
+  width: 44em;
+  padding: 10px;
+  spacing: 6px;
+  border-radius: 16px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
 }
 
 .stash-search {
   margin: 0 0 4px 0;
-  padding: 7px 10px;
-  border-radius: 9px;
-  font-size: 0.95em;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 1.05em;
 }
 
 .stash-search-icon {
-  icon-size: 14px;
-  padding-right: 4px;
+  icon-size: 16px;
+  padding-right: 6px;
 }
 
 .stash-list {
-  spacing: 1px;
+  spacing: 2px;
 }
 
 .stash-row {
-  padding: 5px 8px;
-  border-radius: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
   min-height: 0;
 }
 
 .stash-row-box {
-  spacing: 10px;
+  spacing: 14px;
 }
 
 .stash-lead {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
+}
+
+/* Matches THUMB_W × THUMB_H in lib/popup.js. */
+.stash-lead-thumb {
+  width: 104px;
+  height: 60px;
+  border-radius: 6px;
+  background-color: rgba(127, 127, 127, 0.12);
 }
 
 .stash-icon {
-  icon-size: 16px;
+  icon-size: 20px;
 }
 
 .stash-thumb {
-  icon-size: 28px;
+  icon-size: 60px;
 }
 
 .stash-row-title {
-  font-size: 0.92em;
+  font-size: 1em;
 }
 
 .stash-row-subtitle {
-  font-size: 0.78em;
+  font-size: 0.85em;
   padding-top: 1px;
 }
 
 .stash-row-check {
-  icon-size: 14px;
+  icon-size: 16px;
   padding-left: 6px;
 }
 
@@ -78,11 +86,11 @@
 }
 
 .stash-hint {
-  font-size: 0.76em;
+  font-size: 0.82em;
 }
 
 .stash-clear-button {
-  font-size: 0.76em;
+  font-size: 0.82em;
   padding: 2px 8px;
   border-radius: 6px;
 }

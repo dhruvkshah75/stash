@@ -19,6 +19,8 @@ import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/a
 import {guard} from './safe.js';
 
 const OPEN_TIME = 110;
+const THUMB_W = 104; // image previews, logical px; keep in step with .stash-lead-thumb
+const THUMB_H = 60;
 const CLOSE_TIME = 80;
 const HOME = GLib.get_home_dir();
 const STOP = Clutter.EVENT_STOP;
@@ -177,11 +179,30 @@ class StashPopup extends St.Widget {
         row.set_child(box);
 
         const d = describe(item);
-        const lead = new St.Bin({style_class: 'stash-lead', y_align: Clutter.ActorAlign.CENTER});
+        const lead = new St.Bin({
+            style_class: d.thumb ? 'stash-lead stash-lead-thumb' : 'stash-lead',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
         let leadIcon = null;
-        if (d.thumb) {
-            // Loaded asynchronously and pre-scaled by St's texture cache.
-            lead.set_child(new St.Icon({gicon: new Gio.FileIcon({file: d.thumb}), style_class: 'stash-thumb'}));
+        if (d.thumb && d.size) {
+            // A preview at the image's own aspect ratio, fitted into
+            // THUMB_W × THUMB_H and centred. Decoded off the main thread and
+            // pre-scaled by St's texture cache, so a full screenshot costs no
+            // more here than a small image.
+            const k = Math.min(THUMB_W / d.size.width, THUMB_H / d.size.height, 1);
+            const w = Math.max(1, Math.round(d.size.width * k));
+            const h = Math.max(1, Math.round(d.size.height * k));
+            const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+            const thumb = St.TextureCache.get_default().load_file_async(
+                d.thumb, w, h, scaleFactor, lead.get_resource_scale());
+            thumb.set({width: w * scaleFactor, height: h * scaleFactor,
+                x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+            lead.set_child(thumb);
+        } else if (d.thumb) {
+            // Size unknown (an image file copied in a file manager): the icon
+            // loader keeps the aspect ratio inside a square.
+            lead.set_child(new St.Icon({gicon: new Gio.FileIcon({file: d.thumb}), style_class: 'stash-thumb',
+                x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER}));
         } else {
             lead.set_child(leadIcon = new St.Icon({
                 ...(d.gicon ? {gicon: d.gicon} : {icon_name: d.iconName}),
@@ -279,7 +300,7 @@ class StashPopup extends St.Widget {
             this._monitorConstraint.index = monitor;
             const geometry = Main.layoutManager.monitors[monitor] ?? Main.layoutManager.primaryMonitor;
             const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-            this._scroll.style = `max-height: ${Math.round(geometry.height * 0.5 / scaleFactor)}px;`;
+            this._scroll.style = `max-height: ${Math.round(geometry.height * 0.62 / scaleFactor)}px;`;
 
             this._mouseMoved = false;
             this._disarmClear();
@@ -561,6 +582,7 @@ function describe(item) {
         const {width, height} = item.meta ?? {};
         return {
             thumb: Gio.File.new_for_path(item.path),
+            size: width > 0 && height > 0 ? {width, height} : null,
             title: 'Image',
             subtitle: width ? `${width} × ${height}` : '',
             search: 'image picture screenshot',
