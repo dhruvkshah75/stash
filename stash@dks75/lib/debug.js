@@ -74,6 +74,7 @@ export class DebugService {
             actionMode: Main.actionMode,
             locked: Main.sessionMode.isLocked,
             iconVisible: this._ext._button?.container.visible ?? false,
+            card: popup?.isOpen ? [...popup._card.get_transformed_position(), ...popup._card.get_transformed_size()].map(Math.round) : null,
         };
     }
 
