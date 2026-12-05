@@ -1,91 +1,82 @@
-# Stash
+<p align="center">
+  <img src="assets/logo.svg" width="96" alt="">
+</p>
 
-A minimal, keyboard-first clipboard history for GNOME Shell 46 on Wayland (Ubuntu 24.04).
+<h1 align="center">Stash</h1>
 
-<kbd>Super</kbd>+<kbd>C</kbd> opens a small picker in the middle of the screen. Use <kbd>↑</kbd>/<kbd>↓</kbd> to pick an entry and <kbd>Enter</kbd> to put it on the clipboard. The picker closes, and <kbd>Ctrl</kbd>+<kbd>V</kbd> pastes it anywhere.
+<p align="center">
+  Keyboard-first clipboard history for GNOME.<br>
+  Press <kbd>Super</kbd> <kbd>C</kbd>, pick an entry, paste it anywhere.
+</p>
 
-- **Recent only.** Keeps the last 15 copies (configurable 5–50): text, images, and copied files such as PDFs.
-- **RAM only.**
-  - Text stays in memory, in full, just like a normal copy. Only a copy over 32 MB (about 30 books) is left out of the history; nothing is ever truncated.
-  - Image bytes are kept in `$XDG_RUNTIME_DIR/stash`, a tmpfs that is wiped at logout. Each image is capped at 32 MB.
-  - Files are stored as references; the files themselves are never copied.
-  - An entry that falls out of the window is deleted immediately.
-- **Instant.** GNOME Shell draws the picker itself. There is no helper process and no app window.
-- **Idle cost ~zero.** No polling and no timers. The only wakeup is GNOME's "clipboard changed" event, once per copy.
-- **Native look.** Uses your shell theme's own menu styles, so it follows light/dark mode and Yaru accents.
+---
 
-## Install
+## Features
+
+- **Recent history.** Your last 15 copies: text, images and files.
+- **Two keys.** <kbd>Super</kbd> <kbd>C</kbd> opens a centered picker. <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd> put an entry on the clipboard, then <kbd>Ctrl</kbd> <kbd>V</kbd> pastes it.
+- **Exact copies.** Text and images are kept exactly as copied. Files are kept as references, never duplicated.
+- **Private.** Everything stays in memory and is cleared at logout. Nothing is written to disk, and copies marked by password managers are skipped.
+- **Light.** No background process and no polling. It does nothing until you copy.
+- **Native.** Drawn by GNOME Shell with your theme, in light and dark mode.
+
+## Requirements
+
+GNOME Shell 46 (Ubuntu 24.04) on Wayland.
+
+## Installation
 
 ```bash
+git clone https://github.com/dhruvkshah75/stash.git
+cd stash
 make install
 ```
 
-Log out and back in (Wayland can't reload the shell), then:
+Log out and back in, then enable the extension:
 
 ```bash
 gnome-extensions enable stash@stash.local
 ```
 
-## Keys
+## Usage
 
-| | |
-|---|---|
-| <kbd>Super</kbd>+<kbd>C</kbd> or the top-bar icon | open / close |
-| <kbd>↑</kbd> <kbd>↓</kbd> (also <kbd>Ctrl</kbd>+<kbd>P</kbd>/<kbd>N</kbd>, <kbd>Tab</kbd>) | move |
-| <kbd>PgUp</kbd> <kbd>PgDn</kbd> | jump |
-| <kbd>Enter</kbd> or click | put the entry on the clipboard and close, then <kbd>Ctrl</kbd>+<kbd>V</kbd> |
-| type | filter |
-| <kbd>Delete</kbd> | remove the selected entry |
-| <kbd>Esc</kbd> | clear the search, then close |
-| click outside | close |
+| Key | Action |
+| --- | --- |
+| <kbd>Super</kbd> <kbd>C</kbd> | Open or close the picker |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move through entries |
+| <kbd>Enter</kbd> | Put the entry on the clipboard and close |
+| Type | Filter entries |
+| <kbd>Delete</kbd> | Remove the selected entry |
+| <kbd>Esc</kbd> | Clear the search, then close |
 
-The shortcut and history size are set in `gnome-extensions prefs stash@stash.local`.
+The clipboard icon in the top bar opens the picker too.
 
-Scripts can open the picker:
+Copied files paste in the form the focused app understands:
+
+| Pasting into | Result |
+| --- | --- |
+| Files and other file managers | A copy of the file |
+| Browsers, chat and mail apps | The file, as an upload or attachment |
+| Anything else | The file's path |
+
+## Settings
 
 ```bash
-gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell/Extensions/Stash -m org.gnome.Shell.Extensions.Stash.Toggle
+gnome-extensions prefs stash@stash.local
 ```
 
-## Pasting copied files
+You can change the number of entries kept (5–50) and the shortcut.
 
-A GNOME Shell extension can offer only one clipboard format per entry. Stash picks the format for the app that has focus, and switches it if you move to another app before pasting:
+## Uninstall
 
-| Focused app | Ctrl+V gives |
-|---|---|
-| Files (Nautilus) and other file managers | a real copy of the file |
-| Browsers, chat and mail apps | the file itself (upload / attachment) |
-| Anything else (terminals, editors, text fields) | the file's path |
-
-## Robustness
-
-- Every entry point from the shell into Stash runs inside a guard, so an error is logged and can't break the shell.
-- The keyboard grab is always released: on close, on errors, when the screen locks, when monitors change, and when the extension is disabled while the picker is open.
-- The picker never opens on top of another system dialog or on the lock screen.
-- History is kept while the screen is locked.
-- Password-manager copies (`x-kde-passwordManagerHint`) and middle-click selections are never recorded.
-
-## Layout
-
-```
-extension.js            enable/disable, capture → history, select → clipboard
-lib/capture.js          clipboard watcher (owner-changed only)
-lib/clipboardWriter.js  shell-owned clipboard; focus-aware format for files
-lib/popup.js            the centred picker
-lib/history.js          bounded, de-duplicated history (pure)
-lib/formats.js          file-paste format choice, PNG size (pure)
-lib/safe.js             guard() for every callback
-lib/service.js          D-Bus Toggle (+ test-only debug interface)
-lib/debugKeyboard.js    virtual keyboard for end-to-end tests
+```bash
+make uninstall
 ```
 
 ## Development
 
 ```bash
-make test      # unit tests (plain gjs)
-make nested    # a nested GNOME Shell window to try it without logging out
-make logs      # follow gnome-shell's journal
-make pack      # build an installable zip
+make test     # unit tests
+make nested   # try it in a nested GNOME Shell window, without logging out
+make pack     # build an installable zip
 ```
-
-Start a nested shell with `STASH_DEBUG=1` to export a test-only D-Bus interface (`org.gnome.Shell.Extensions.Stash.Debug`). It provides `List`, `State`, `Keys(['<Super>c', 'Down', 'Return', '<Control>v'])` and `Type`, which drive a virtual keyboard through the real input path. `tests/pad.js` is a throwaway text box that mirrors its contents to a file, for checking what was pasted. A normal session never exports the debug interface.
