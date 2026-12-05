@@ -3,7 +3,7 @@
   <schema id="org.gnome.shell.extensions.stash" path="/org/gnome/shell/extensions/stash/">
     <key name="history-size" type="i">
       <range min="5" max="50"/>
-      <default>15</default>
+      <default>25</default>
       <summary>Number of recent clipboard entries to keep</summary>
     </key>
     <key name="toggle-shortcut" type="as">

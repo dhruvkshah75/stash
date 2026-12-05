@@ -22,6 +22,23 @@ const text = (s, extra = {}) => ({kind: 'text', text: s, hash: `t:${s}`, ...extr
     check('current is newest', h.get(h.currentId).text === 'e');
 }
 
+// Rolling window at the default size: a full history of 25 drops the least
+// recently used entry for each new copy; picking an old one keeps it.
+{
+    const evicted = [];
+    const h = new History({limit: 25, onEvict: i => evicted.push(i.text)});
+    for (let n = 1; n <= 25; n++)
+        h.add(text(`e${n}`));
+    check('25 kept when full', h.items.length === 25 && evicted.length === 0);
+    h.add(text('e26'));
+    check('26th copy drops the oldest', h.items.length === 25 && evicted.join() === 'e1' &&
+        h.items[0].text === 'e26');
+    h.promote(h.items.find(i => i.text === 'e2').id); // user picks an old entry
+    h.add(text('e27'));
+    check('picked entry survives, next oldest dropped',
+        h.items[1].text === 'e2' && evicted.join() === 'e1,e3' && h.items.length === 25);
+}
+
 // Duplicates are promoted, not added
 {
     const h = new History({limit: 5});

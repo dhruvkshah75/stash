@@ -13,7 +13,7 @@
 
 ## Features
 
-- **Recent history.** Your last 15 copies: text, images and files.
+- **Recent history.** Your last 25 copies: text, images and files.
 - **Two keys.** <kbd>Super</kbd> <kbd>C</kbd> opens a centered picker. <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd> put an entry on the clipboard, then <kbd>Ctrl</kbd> <kbd>V</kbd> pastes it.
 - **Exact copies.** Text and images are kept exactly as copied. Files are kept as references, never duplicated.
 - **Private.** Everything stays in memory and is cleared at logout. Nothing is written to disk, and copies marked by password managers are skipped.
