@@ -65,6 +65,16 @@ const text = (s, extra = {}) => ({kind: 'text', text: s, hash: `t:${s}`, ...extr
     check('promote unknown → null', h.promote('nope') === null);
 }
 
+// Dropped-in items don't steal "current"
+{
+    const h = new History({limit: 5});
+    const a = h.add(text('a'));
+    h.add(text('b'), {current: false});
+    check('non-current add keeps current', h.currentId === a.id && h.items[0].text === 'b');
+    h.add(text('a'), {current: false});
+    check('non-current dup promote keeps current', h.items[0].text === 'a' && h.currentId === a.id);
+}
+
 // JSON view omits full text
 {
     const h = new History({limit: 5});

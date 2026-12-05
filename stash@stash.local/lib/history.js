@@ -61,31 +61,35 @@ export class History {
      * duplicate's owned file never leaks.
      *
      * @param {Omit<Item, 'id'|'time'>} data
+     * @param {object} [opts]
+     * @param {boolean} [opts.current=true] whether the item is now on the clipboard
      * @returns {Item} the item now at the top
      */
-    add(data) {
+    add(data, {current = true} = {}) {
         const existing = this.findByHash(data.hash);
         if (existing) {
             if (data.owned && data.path && data.path !== existing.path)
                 this._onEvict({...data, id: ''});
-            return this.promote(existing.id);
+            return this.promote(existing.id, {current});
         }
         const item = {...data, id: String(this._nextId++), time: Date.now()};
         this._items.unshift(item);
-        this.currentId = item.id;
+        if (current)
+            this.currentId = item.id;
         this._trim();
         return item;
     }
 
-    /** Move an item to the top and mark it as current. */
-    promote(id) {
+    /** Move an item to the top and (by default) mark it as current. */
+    promote(id, {current = true} = {}) {
         const idx = this._items.findIndex(i => i.id === id);
         if (idx < 0)
             return null;
         const [item] = this._items.splice(idx, 1);
         item.time = Date.now();
         this._items.unshift(item);
-        this.currentId = item.id;
+        if (current)
+            this.currentId = item.id;
         return item;
     }
 
