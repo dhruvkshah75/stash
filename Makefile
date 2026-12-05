@@ -1,4 +1,4 @@
-UUID     := stash@dhruvkshah75.github.io
+UUID     := stash@dks75
 SRC      := $(CURDIR)/$(UUID)
 DEST     := $(HOME)/.local/share/gnome-shell/extensions/$(UUID)
 

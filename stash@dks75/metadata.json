@@ -1,5 +1,5 @@
 {
-  "uuid": "stash@dhruvkshah75.github.io",
+  "uuid": "stash@dks75",
   "name": "Stash",
   "description": "Minimal, keyboard-first clipboard history.\n\nPress Super+C to open a picker of your recent text, images and copied files. Use the arrow keys and Enter to put an entry on the clipboard, then Ctrl+V to paste it anywhere.\n\nHistory is kept in memory only and cleared when you log out. Copies marked by password managers are skipped.",
   "shell-version": ["46"],

@@ -1,6 +1,6 @@
 // Run: gjs -m tests/history.test.js
 import System from 'system';
-import {History, makePreview, parseUriData} from '../stash@dhruvkshah75.github.io/lib/history.js';
+import {History, makePreview, parseUriData} from '../stash@dks75/lib/history.js';
 
 let failures = 0;
 function check(name, cond) {

@@ -35,7 +35,7 @@ make install
 Log out and back in, then enable the extension:
 
 ```bash
-gnome-extensions enable stash@dhruvkshah75.github.io
+gnome-extensions enable stash@dks75
 ```
 
 ## Usage
@@ -62,7 +62,7 @@ Copied files paste in the form the focused app understands:
 ## Settings
 
 ```bash
-gnome-extensions prefs stash@dhruvkshah75.github.io
+gnome-extensions prefs stash@dks75
 ```
 
 You can change the number of entries kept (5–50) and the shortcut.
