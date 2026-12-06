@@ -22,6 +22,7 @@ const OPEN_TIME = 110;
 const THUMB_W = 104; // image previews, logical px; keep in step with .stash-lead-thumb
 const THUMB_H = 60;
 const CLOSE_TIME = 80;
+const LIST_HEIGHT = 0.46; // tallest the list gets, as a share of the monitor; the rest scrolls
 const HOME = GLib.get_home_dir();
 const STOP = Clutter.EVENT_STOP;
 const PROPAGATE = Clutter.EVENT_PROPAGATE;
@@ -300,7 +301,7 @@ class StashPopup extends St.Widget {
             this._monitorConstraint.index = monitor;
             const geometry = Main.layoutManager.monitors[monitor] ?? Main.layoutManager.primaryMonitor;
             const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-            this._scroll.style = `max-height: ${Math.round(geometry.height * 0.62 / scaleFactor)}px;`;
+            this._scroll.style = `max-height: ${Math.round(geometry.height * LIST_HEIGHT / scaleFactor)}px;`;
 
             this._mouseMoved = false;
             this._disarmClear();

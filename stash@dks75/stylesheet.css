@@ -30,10 +30,11 @@
   spacing: 2px;
 }
 
+/* No min-height here: it would replace the content's own minimum, and a long
+   history would then squash its rows to fit instead of scrolling. */
 .stash-row {
   padding: 8px 10px;
   border-radius: 10px;
-  min-height: 0;
 }
 
 .stash-row-box {
