@@ -2,7 +2,7 @@
 // itself. No separate process and no app window, so it opens instantly.
 //
 // Keys: ↑/↓ (or Ctrl+P/N) move · PgUp/PgDn jump · Enter puts the entry on the
-// clipboard and closes · typing filters · R renames an image · Delete removes ·
+// clipboard and closes · typing filters · Alt+R renames an image · Delete removes ·
 // Esc closes.
 
 import Clutter from 'gi://Clutter';
@@ -66,7 +66,6 @@ class StashPopup extends St.Widget {
         this._rows = [];
         this._selected = null;
         this._rename = null;     // the row whose name is being edited
-        this._navigated = false; // moved to an entry since last typing a search
         this._mouseMoved = false;
         this._clearArmId = 0;
 
@@ -178,12 +177,9 @@ class StashPopup extends St.Widget {
     }
 
     _updateHint() {
-        if (this._rename)
-            this._hint.text = 'Enter  Save     Esc  Cancel';
-        else if (this._selected?._stashItem.kind === 'image')
-            this._hint.text = '↑↓  Select     Enter  Paste     R  Rename     Del  Remove     Esc  Close';
-        else
-            this._hint.text = '↑↓  Select     Enter  Paste     Del  Remove     Esc  Close';
+        this._hint.text = this._rename
+            ? 'Enter  Save     Esc  Cancel'
+            : '↑↓  Select     Enter  Paste     Alt+R  Rename image     Del  Remove     Esc  Close';
     }
 
     _makeRow(item, isCurrent) {
@@ -256,10 +252,8 @@ class StashPopup extends St.Widget {
                 this._activate(row);
         }));
         row.connect('motion-event', () => {
-            if (this._mouseMoved && !this._rename && this._selected !== row) {
-                this._navigated = true;
+            if (this._mouseMoved && !this._rename && this._selected !== row)
                 this._setSelected(row, false);
-            }
             return PROPAGATE;
         });
         return row;
@@ -291,6 +285,7 @@ class StashPopup extends St.Widget {
         this._io?.cancel();
         this._io = new Gio.Cancellable();
         this._rename = null;
+        this._updateHint();
         this._list.destroy_all_children();
         this._selected = null;
         let data;
@@ -425,7 +420,6 @@ class StashPopup extends St.Widget {
             return;
         this._selected?.remove_style_pseudo_class('focus');
         this._selected = row;
-        this._updateHint();
         if (!row)
             return;
         row.add_style_pseudo_class('focus');
@@ -442,7 +436,6 @@ class StashPopup extends St.Widget {
             return;
         const i = rows.indexOf(this._selected);
         const next = i < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, i + delta));
-        this._navigated = true;
         this._setSelected(rows[next]);
     }
 
@@ -451,7 +444,6 @@ class StashPopup extends St.Widget {
         for (const row of this._rows)
             row.visible = !q || row._stashSearch.includes(q);
         const rows = this._visibleRows();
-        this._navigated = false;
         this._setSelected(null);
         this._setSelected(rows[0] ?? null);
         this._scroll.vadjustment.value = 0;
@@ -461,7 +453,6 @@ class StashPopup extends St.Widget {
         this._empty.visible = none;
         this._empty.text = this._rows.length ? 'No matches' : 'Nothing copied yet';
         this._clearButton.visible = this._rows.length > 0;
-        this._updateHint();
     }
 
     _activate(row) {
@@ -496,18 +487,14 @@ class StashPopup extends St.Widget {
 
     // ---- rename --------------------------------------------------------
 
-    /**
-     * R is also a letter to search for, so it only renames when an image is
-     * selected and the user is not in the middle of typing a search.
-     */
+    /** Alt+R, so that a plain R always goes to the search. */
     _isRenameKey(event) {
         const M = Clutter.ModifierType;
-        const mods = M.SHIFT_MASK | M.CONTROL_MASK | M.MOD1_MASK | M.SUPER_MASK | M.MOD4_MASK;
+        const others = M.CONTROL_MASK | M.SUPER_MASK | M.MOD4_MASK;
         const sym = event.get_key_symbol();
+        const state = event.get_state();
         return (sym === Clutter.KEY_r || sym === Clutter.KEY_R) && // R: Caps Lock
-            (event.get_state() & mods) === 0 &&
-            this._selected?._stashItem.kind === 'image' &&
-            (this._navigated || !this._entry.get_text());
+            (state & M.MOD1_MASK) !== 0 && (state & others) === 0;
     }
 
     /** Swap the row's title for a text field in the same place. */
@@ -574,6 +561,8 @@ class StashPopup extends St.Widget {
             this._move(UP_KEYS.has(sym) ? -1 : 1);
             return STOP;
         }
+        if (this._isRenameKey(event))
+            return STOP; // already renaming
         if (sym === Clutter.KEY_Tab || sym === Clutter.KEY_ISO_Left_Tab) {
             this._endRename(true);
             return STOP;
@@ -617,7 +606,8 @@ class StashPopup extends St.Widget {
             return STOP;
         }
         if (this._isRenameKey(event)) {
-            this._startRename(this._selected);
+            if (this._selected?._stashItem.kind === 'image')
+                this._startRename(this._selected);
             return STOP;
         }
         if (ENTER_KEYS.has(sym)) {
