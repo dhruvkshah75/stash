@@ -66,6 +66,20 @@
   font-size: 1em;
 }
 
+/* Renaming an image: the field sits exactly where the title was. */
+StEntry.stash-rename,
+StEntry.stash-rename:hover,
+StEntry.stash-rename:focus {
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  background-color: transparent;
+  box-shadow: none;
+  font-size: 1em;
+}
+
 .stash-row-subtitle {
   font-size: 0.85em;
   padding-top: 1px;

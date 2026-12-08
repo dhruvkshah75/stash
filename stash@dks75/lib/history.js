@@ -15,6 +15,7 @@
  * @property {string} [path]   kind === 'image': file in the runtime dir
  * @property {string} [mime]   kind === 'image'
  * @property {boolean} [owned] true if `path` belongs to us and must be deleted on eviction
+ * @property {string} [name]   kind === 'image': the user's own name for it
  * @property {string[]} [uris] kind === 'files': references only, never copies
  * @property {object} [meta]   display hints (line count, image size)
  */
@@ -105,6 +106,18 @@ export class History {
         return true;
     }
 
+    /**
+     * Name an image. A blank name goes back to the default.
+     * @returns {string} the name now in effect, '' for the default
+     */
+    rename(id, name) {
+        const item = this.get(id);
+        if (item?.kind !== 'image')
+            return '';
+        item.name = name.replace(/\s+/g, ' ').trim();
+        return item.name;
+    }
+
     clear() {
         const items = this._items;
         this._items = [];
@@ -131,6 +144,7 @@ export class History {
                 time: i.time,
                 preview: i.kind === 'text' ? makePreview(i.text) : undefined,
                 length: i.kind === 'text' ? i.text.length : undefined,
+                name: i.name,
                 path: i.path,
                 mime: i.mime,
                 uris: i.uris,

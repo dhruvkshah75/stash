@@ -155,6 +155,7 @@ export default class StashExtension extends Extension {
             getItems: () => this._history.toJSON(),
             onSelect: guard('select', id => this._select(id)),
             onRemove: guard('remove', id => this._history.remove(id)),
+            onRename: guard('rename', (id, name) => this._history.rename(id, name)),
             onClear: guard('clear', () => this._history.clear()),
         });
         this._popup.open();

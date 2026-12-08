@@ -2,7 +2,8 @@
 // itself. No separate process and no app window, so it opens instantly.
 //
 // Keys: ↑/↓ (or Ctrl+P/N) move · PgUp/PgDn jump · Enter puts the entry on the
-// clipboard and closes · typing filters · Delete removes · Esc closes.
+// clipboard and closes · typing filters · R renames an image · Delete removes ·
+// Esc closes.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -23,6 +24,7 @@ const THUMB_W = 104; // image previews, logical px; keep in step with .stash-lea
 const THUMB_H = 60;
 const CLOSE_TIME = 80;
 const LIST_HEIGHT = 0.46; // tallest the list gets, as a share of the monitor; the rest scrolls
+const NAME_MAX = 100; // characters in an image's name
 const HOME = GLib.get_home_dir();
 const STOP = Clutter.EVENT_STOP;
 const PROPAGATE = Clutter.EVENT_PROPAGATE;
@@ -42,9 +44,10 @@ class StashPopup extends St.Widget {
      * @param {() => {current: string|null, items: object[]}} params.getItems
      * @param {(id: string) => void} params.onSelect
      * @param {(id: string) => void} params.onRemove
+     * @param {(id: string, name: string) => string} params.onRename returns the stored name
      * @param {() => void} params.onClear
      */
-    _init({isToggleKey, getItems, onSelect, onRemove, onClear}) {
+    _init({isToggleKey, getItems, onSelect, onRemove, onRename, onClear}) {
         super._init({
             style_class: 'stash-backdrop',
             reactive: true,
@@ -55,12 +58,15 @@ class StashPopup extends St.Widget {
         this._getItems = getItems;
         this._onSelect = onSelect;
         this._onRemove = onRemove;
+        this._onRename = onRename;
         this._onClear = onClear;
 
         this._state = State.CLOSED;
         this._grab = null;
         this._rows = [];
         this._selected = null;
+        this._rename = null;     // the row whose name is being edited
+        this._navigated = false; // moved to an entry since last typing a search
         this._mouseMoved = false;
         this._clearArmId = 0;
 
@@ -105,6 +111,7 @@ class StashPopup extends St.Widget {
         });
         // Whatever happens, never leave the shell with a dangling input grab.
         this.connect('destroy', () => {
+            this._rename = null;
             this._io?.cancel();
             this._disarmClear();
             this._releaseGrab();
@@ -151,13 +158,14 @@ class StashPopup extends St.Widget {
 
     _buildFooter() {
         const footer = new St.BoxLayout({style_class: 'stash-footer', x_expand: true});
-        footer.add_child(new St.Label({
-            text: '↑↓  Select     Enter  Paste     Del  Remove     Esc  Close',
+        this._hint = new St.Label({
             style_class: 'stash-hint',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
             opacity: 140,
-        }));
+        });
+        footer.add_child(this._hint);
+        this._updateHint();
         this._clearButton = new St.Button({
             label: 'Clear all',
             style_class: 'stash-clear-button',
@@ -167,6 +175,15 @@ class StashPopup extends St.Widget {
         this._clearButton.connect('clicked', guard('clear', () => this._onClearClicked()));
         footer.add_child(this._clearButton);
         this._card.add_child(footer);
+    }
+
+    _updateHint() {
+        if (this._rename)
+            this._hint.text = 'Enter  Save     Esc  Cancel';
+        else if (this._selected?._stashItem.kind === 'image')
+            this._hint.text = '↑↓  Select     Enter  Paste     R  Rename     Del  Remove     Esc  Close';
+        else
+            this._hint.text = '↑↓  Select     Enter  Paste     Del  Remove     Esc  Close';
     }
 
     _makeRow(item, isCurrent) {
@@ -214,7 +231,8 @@ class StashPopup extends St.Widget {
         box.add_child(lead);
 
         const labels = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
-        labels.add_child(new St.Label({text: d.title, style_class: 'stash-row-title'}));
+        const title = new St.Label({text: d.title, style_class: 'stash-row-title'});
+        labels.add_child(title);
         const subtitle = new St.Label({text: d.subtitle ?? '', style_class: 'stash-row-subtitle',
             opacity: 150, visible: !!d.subtitle});
         labels.add_child(subtitle);
@@ -232,10 +250,16 @@ class StashPopup extends St.Widget {
 
         row._stashItem = item;
         row._stashSearch = d.search;
-        row.connect('clicked', guard('row click', () => this._activate(row)));
+        row._stashTitle = title;
+        row.connect('clicked', guard('row click', () => {
+            if (this._rename !== row) // a click beside the name field is not a pick
+                this._activate(row);
+        }));
         row.connect('motion-event', () => {
-            if (this._mouseMoved && this._selected !== row)
+            if (this._mouseMoved && !this._rename && this._selected !== row) {
+                this._navigated = true;
                 this._setSelected(row, false);
+            }
             return PROPAGATE;
         });
         return row;
@@ -266,6 +290,7 @@ class StashPopup extends St.Widget {
     _rebuild() {
         this._io?.cancel();
         this._io = new Gio.Cancellable();
+        this._rename = null;
         this._list.destroy_all_children();
         this._selected = null;
         let data;
@@ -340,6 +365,7 @@ class StashPopup extends St.Widget {
     close(instant = false) {
         if (this._state !== State.OPEN)
             return;
+        this._endRename(true);
         this._state = State.CLOSING;
         // Give the keyboard back right away so Ctrl+V works immediately.
         this._releaseGrab();
@@ -399,6 +425,7 @@ class StashPopup extends St.Widget {
             return;
         this._selected?.remove_style_pseudo_class('focus');
         this._selected = row;
+        this._updateHint();
         if (!row)
             return;
         row.add_style_pseudo_class('focus');
@@ -415,6 +442,7 @@ class StashPopup extends St.Widget {
             return;
         const i = rows.indexOf(this._selected);
         const next = i < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, i + delta));
+        this._navigated = true;
         this._setSelected(rows[next]);
     }
 
@@ -423,6 +451,7 @@ class StashPopup extends St.Widget {
         for (const row of this._rows)
             row.visible = !q || row._stashSearch.includes(q);
         const rows = this._visibleRows();
+        this._navigated = false;
         this._setSelected(null);
         this._setSelected(rows[0] ?? null);
         this._scroll.vadjustment.value = 0;
@@ -432,6 +461,7 @@ class StashPopup extends St.Widget {
         this._empty.visible = none;
         this._empty.text = this._rows.length ? 'No matches' : 'Nothing copied yet';
         this._clearButton.visible = this._rows.length > 0;
+        this._updateHint();
     }
 
     _activate(row) {
@@ -462,6 +492,93 @@ class StashPopup extends St.Widget {
         this._setSelected(left[Math.min(i, left.length - 1)] ?? null);
         if (!this._rows.length)
             this._applyFilter();
+    }
+
+    // ---- rename --------------------------------------------------------
+
+    /**
+     * R is also a letter to search for, so it only renames when an image is
+     * selected and the user is not in the middle of typing a search.
+     */
+    _isRenameKey(event) {
+        const M = Clutter.ModifierType;
+        const mods = M.SHIFT_MASK | M.CONTROL_MASK | M.MOD1_MASK | M.SUPER_MASK | M.MOD4_MASK;
+        const sym = event.get_key_symbol();
+        return (sym === Clutter.KEY_r || sym === Clutter.KEY_R) && // R: Caps Lock
+            (event.get_state() & mods) === 0 &&
+            this._selected?._stashItem.kind === 'image' &&
+            (this._navigated || !this._entry.get_text());
+    }
+
+    /** Swap the row's title for a text field in the same place. */
+    _startRename(row) {
+        const title = row._stashTitle;
+        if (!row._stashField) {
+            const field = new St.Entry({style_class: 'stash-rename', hint_text: 'Image', can_focus: true, x_expand: true});
+            const text = field.clutter_text;
+            text.max_length = NAME_MAX;
+            text.connect('activate', guard('rename', () => this._endRename(true)));
+            text.connect('key-press-event', guard('rename key', (_a, event) => this._onRenameKey(event), PROPAGATE));
+            text.connect('key-focus-out', guard('rename focus', () => this._endRename(true, false)));
+            title.get_parent().insert_child_below(field, title);
+            row._stashField = field;
+        }
+        const field = row._stashField;
+        field.text = row._stashItem.name ?? '';
+        title.hide();
+        field.show();
+        this._rename = row;
+        this._updateHint();
+        field.grab_key_focus();
+        field.clutter_text.set_selection(0, -1); // typing replaces the old name
+        try {
+            ensureActorVisibleInScrollView(this._scroll, row);
+        } catch {}
+    }
+
+    /**
+     * @param {boolean} save keep what was typed
+     * @param {boolean} [refocus] false when the focus is already on its way elsewhere
+     */
+    _endRename(save, refocus = true) {
+        const row = this._rename;
+        if (!row)
+            return;
+        this._rename = null; // first: moving the focus below re-enters here
+        if (save) {
+            const item = row._stashItem;
+            item.name = this._onRename(item.id, row._stashField.get_text());
+            const d = describe(item);
+            row._stashTitle.text = d.title;
+            row._stashSearch = d.search;
+        }
+        if (refocus)
+            this._entry.grab_key_focus();
+        row._stashField.hide();
+        row._stashTitle.show();
+        this._updateHint();
+    }
+
+    _onRenameKey(event) {
+        const sym = event.get_key_symbol();
+        if (sym === Clutter.KEY_Escape) {
+            this._endRename(false);
+            return STOP;
+        }
+        if (this._isToggleKey?.(event)) {
+            this.close();
+            return STOP;
+        }
+        if (UP_KEYS.has(sym) || DOWN_KEYS.has(sym)) {
+            this._endRename(true);
+            this._move(UP_KEYS.has(sym) ? -1 : 1);
+            return STOP;
+        }
+        if (sym === Clutter.KEY_Tab || sym === Clutter.KEY_ISO_Left_Tab) {
+            this._endRename(true);
+            return STOP;
+        }
+        return PROPAGATE;
     }
 
     // ---- keys ----------------------------------------------------------
@@ -499,6 +616,10 @@ class StashPopup extends St.Widget {
             this._move(6);
             return STOP;
         }
+        if (this._isRenameKey(event)) {
+            this._startRename(this._selected);
+            return STOP;
+        }
         if (ENTER_KEYS.has(sym)) {
             this._activate(this._selected);
             return STOP;
@@ -520,7 +641,7 @@ class StashPopup extends St.Widget {
         // merely bubble up from it were already handled there.
         return guard('key (fallback)', () => {
             const focus = global.stage.key_focus;
-            if (focus && this._entry.contains(focus))
+            if (focus && (this._entry.contains(focus) || this._rename?._stashField.contains(focus)))
                 return PROPAGATE;
             const handled = this._onKey(event);
             if (handled !== STOP)
@@ -532,6 +653,7 @@ class StashPopup extends St.Widget {
     // ---- clear ---------------------------------------------------------
 
     _onClearClicked() {
+        this._endRename(true);
         if (!this._clearArmId) {
             this._clearButton.label = 'Click again to clear';
             this._clearButton.add_style_class_name('armed');
@@ -584,9 +706,9 @@ function describe(item) {
         return {
             thumb: Gio.File.new_for_path(item.path),
             size: width > 0 && height > 0 ? {width, height} : null,
-            title: 'Image',
+            title: item.name || 'Image',
             subtitle: width ? `${width} × ${height}` : '',
-            search: 'image picture screenshot',
+            search: `${item.name ?? ''} image picture screenshot`.toLowerCase(),
         };
     }
     case 'files': {

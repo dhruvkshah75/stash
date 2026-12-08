@@ -60,6 +60,7 @@ gnome-extensions enable stash@dks75
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move through entries |
 | <kbd>Enter</kbd> | Put the entry on the clipboard and close |
 | Type | Filter entries |
+| <kbd>R</kbd> | Rename the selected image (<kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels) |
 | <kbd>Delete</kbd> | Remove the selected entry |
 | <kbd>Esc</kbd> | Clear the search, then close |
 

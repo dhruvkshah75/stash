@@ -92,6 +92,21 @@ const text = (s, extra = {}) => ({kind: 'text', text: s, hash: `t:${s}`, ...extr
     check('non-current dup promote keeps current', h.items[0].text === 'a' && h.currentId === a.id);
 }
 
+// Rename
+{
+    const h = new History({limit: 5});
+    const img = h.add({kind: 'image', hash: 'i1', path: '/x.png'});
+    const t = h.add(text('a'));
+    check('images start unnamed', !h.toJSON().items[1].name);
+    check('rename tidies whitespace', h.rename(img.id, '  cache\n slide ') === 'cache slide');
+    check('rename keeps order + current', h.items[0].id === t.id && h.currentId === t.id);
+    h.add({kind: 'image', hash: 'i1'});
+    check('name survives copying the image again', h.toJSON().items[0].name === 'cache slide');
+    check('blank name → default', h.rename(img.id, '  ') === '' && !h.toJSON().items[0].name);
+    check('only images are renamed', h.rename(t.id, 'x') === '' && t.name === undefined);
+    check('rename unknown → no-op', h.rename('nope', 'x') === '');
+}
+
 // JSON view omits full text
 {
     const h = new History({limit: 5});
